@@ -17,18 +17,15 @@ export function EditorView() {
   const sceneWrapper = createElement('div', { attributes: { id: 'ar-scene-container', style: 'width: 100%; height: 100%;' } });
   canvasArea.appendChild(sceneWrapper);
 
+  // Toolbar
   const toolbar = createElement('div', {
     attributes: { style: 'position: absolute; top: 1rem; left: 1rem; display: flex; gap: 0.5rem; z-index: 10;' }
   });
   
-  // Al hacer clic, mostramos un log en consola para depurar
-  toolbar.appendChild(Button({ 
-    variant: 'primary', size: 'sm', label: '+ Cubo', 
-    onClick: () => {
-      console.log('Botón Cubo presionado');
-      editorActions.addElement('box', { color: '#FF0000' });
-    } 
-  }));
+  toolbar.appendChild(Button({ variant: 'primary', size: 'sm', label: '+ Cubo', onClick: () => editorActions.addElement('box') }));
+  toolbar.appendChild(Button({ variant: 'primary', size: 'sm', label: '+ Texto', onClick: () => editorActions.addElement('text') }));
+  toolbar.appendChild(Button({ variant: 'primary', size: 'sm', label: '+ Imagen', onClick: () => editorActions.addElement('image') }));
+  toolbar.appendChild(Button({ variant: 'primary', size: 'sm', label: '+ Video', onClick: () => editorActions.addElement('video') }));
   
   canvasArea.appendChild(toolbar);
   mainContainer.appendChild(canvasArea);
@@ -49,71 +46,100 @@ export function EditorView() {
     
     const scene = sceneWrapper.querySelector('a-scene');
     scene.addEventListener('loaded', () => {
-      console.log('A-Scene cargada y lista');
+      console.log('A-Scene lista');
       sceneReady = true;
       syncScene();
     });
   };
 
   const syncScene = () => {
-    console.log('Sincronizando escena... Elementos en memoria:', store.get('editorElements').length);
-    
-    if (!sceneReady) {
-      console.log('Escena no lista aún, esperando...');
-      return;
-    }
+    if (!sceneReady) return;
+    const targetRoot = sceneWrapper.querySelector('#target-root');
+    const assetsRoot = sceneWrapper.querySelector('a-assets');
+    if (!targetRoot || !assetsRoot) return;
 
-    const targetRoot = document.getElementById('target-root');
-    if (!targetRoot) {
-      console.error('No se encontró el target-root en el DOM');
-      return;
+    // Limpiar solo las entidades del target, no los assets
+    while (targetRoot.firstChild) {
+      targetRoot.removeChild(targetRoot.firstChild);
     }
 
     const elements = store.get('editorElements');
-    
-    // 1. Limpieza: Eliminar elementos del DOM que ya no están en memoria
-    const domIds = Array.from(targetRoot.children).map(c => c.id);
-    domIds.forEach(id => {
-      if (!elements.find(e => e.id === id)) {
-        const elToRemove = document.getElementById(id);
-        if (elToRemove) {
-          console.log('Eliminando elemento del DOM:', id);
-          targetRoot.removeChild(elToRemove);
-        }
-      }
-    });
 
-    // 2. Creación/Actualización
     elements.forEach(el => {
-      let entity = document.getElementById(el.id);
-      
-      if (!entity) {
-        console.log('Creando nueva entidad:', el.type, el.id);
-        const tagName = el.type === 'box' ? 'a-box' : 'a-text';
-        entity = document.createElement(tagName);
-        entity.setAttribute('id', el.id);
-        
-        // Importante: Añadir al DOM antes de setear atributos complejos
-        targetRoot.appendChild(entity);
-        
-        entity.addEventListener('click', (e) => {
-          e.stopPropagation();
-          editorActions.selectElement(el.id);
-        });
-      }
+      let tagName = 'a-entity';
+      if (el.type === 'box') tagName = 'a-box';
+      else if (el.type === 'text') tagName = 'a-text';
+      else if (el.type === 'image') tagName = 'a-plane';
+      else if (el.type === 'video') tagName = 'a-video';
 
-      // Actualizar atributos
+      const entity = document.createElement(tagName);
+      entity.setAttribute('id', el.id);
+      entity.setAttribute('position', `${el.position.x} ${el.position.y} ${el.position.z}`);
+      entity.setAttribute('scale', `${el.scale.x} ${el.scale.y} ${el.scale.z}`);
+
       if (el.type === 'box') {
-        entity.setAttribute('position', `${el.position.x} ${el.position.y} ${el.position.z}`);
-        entity.setAttribute('scale', `${el.scale.x} ${el.scale.y} ${el.scale.z}`);
         entity.setAttribute('color', el.color || '#FF0000');
       } else if (el.type === 'text') {
         entity.setAttribute('value', el.value || 'Text');
-        entity.setAttribute('position', `${el.position.x} ${el.position.y} ${el.position.z}`);
-        entity.setAttribute('scale', '0.5 0.5 0.5');
         entity.setAttribute('color', el.color || '#FFF');
         entity.setAttribute('align', 'center');
+      } else if (el.type === 'image' || el.type === 'video') {
+        const assetId = `asset-${el.id}`;
+        let asset = assetsRoot.querySelector(`#${assetId}`);
+
+        // Crear dinámicamente el <video> o <img> nativo dentro de <a-assets>
+        if (!asset) {
+          asset = document.createElement(el.type === 'video' ? 'video' : 'img');
+          asset.id = assetId;
+          asset.setAttribute('src', el.src);
+
+          if (el.type === 'video') {
+            asset.setAttribute('loop', '');
+            asset.setAttribute('muted', '');
+            asset.setAttribute('playsinline', '');
+            asset.setAttribute('preload', 'auto');
+            asset.muted = true;
+            asset.playsInline = true;
+          }
+
+          assetsRoot.appendChild(asset);
+        }
+
+        const applyTexture = () => {
+          // Asignar el recurso a la entidad 3D mediante selector
+          entity.setAttribute('src', `#${assetId}`);
+
+          if (el.type === 'video') {
+            entity.setAttribute('width', el.width || 1.6);
+            entity.setAttribute('height', el.height || 0.9);
+            asset.play().catch(() => {
+              // Autoplay bloqueado: se reanudará con un gesto del usuario
+            });
+          } else {
+            entity.setAttribute('width', el.width || 1);
+            entity.setAttribute('height', el.height || 1);
+          }
+        };
+
+        const isVideo = el.type === 'video';
+        const isReady = isVideo
+          ? asset.readyState >= 2
+          : (asset.complete && asset.naturalWidth > 0);
+
+        // Esperar a que el asset tenga datos antes de crear la textura WebGL
+        if (isReady) {
+          applyTexture();
+        } else {
+          asset.addEventListener(isVideo ? 'loadeddata' : 'load', applyTexture, { once: true });
+        }
       }
+
+      entity.addEventListener('click', (e) => {
+        e.stopPropagation();
+        editorActions.selectElement(el.id);
+      });
+
+      targetRoot.appendChild(entity);
     });
   };
 
@@ -124,7 +150,7 @@ export function EditorView() {
 
   return View({
     title: 'Editor Visual AR',
-    description: 'Monitoriza la consola (F12) para ver el proceso de creación',
+    description: 'Soporta Cubos, Texto, Imágenes y Videos',
     content: mainContainer
   });
 }
