@@ -1,0 +1,5 @@
+*, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+body { min-height: 100vh; line-height: var(--line-height-base); -webkit-font-smoothing: antialiased; }
+img, svg { display: block; max-width: 100%; }
+button { background: none; border: none; cursor: pointer; font: inherit; }
+ul, ol { list-style: none; }
