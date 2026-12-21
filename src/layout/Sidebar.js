@@ -11,6 +11,7 @@ export function Sidebar() {
   const nav = createElement('nav', { classNames: ['sidebar__nav'] });
   const items = [];
   routes.forEach(route => {
+    if (route.hidden) return;
     const item = createElement('div', {
       classNames: ['sidebar__nav-item'],
       events: { click: () => { window.location.hash = route.path; } }

@@ -1,0 +1,346 @@
+/* ============================================
+   Modal genérico
+   ============================================ */
+.modal-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 1000;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: var(--space-4);
+  background: rgba(0, 0, 0, 0.55);
+}
+
+.modal-box {
+  width: min(420px, 100%);
+  max-height: 90vh;
+  max-height: 90dvh;
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+  background: var(--bg-secondary);
+  border: 1px solid var(--border-primary);
+  border-radius: var(--radius-xl);
+  box-shadow: var(--shadow-lg);
+}
+
+.modal-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  padding: var(--space-4) var(--space-5);
+  border-bottom: 1px solid var(--border-primary);
+}
+
+.modal-title {
+  font-size: var(--font-size-lg);
+  font-weight: var(--font-weight-semibold);
+  color: var(--text-primary);
+}
+
+.modal-close {
+  padding: var(--space-1);
+  background: transparent;
+  border: 0;
+  border-radius: var(--radius-md);
+  color: var(--text-tertiary);
+  font-size: var(--font-size-lg);
+  line-height: 1;
+  cursor: pointer;
+}
+
+.modal-close:hover {
+  background: var(--bg-tertiary);
+  color: var(--text-primary);
+}
+
+.modal-content {
+  padding: var(--space-5);
+}
+
+.modal-footer {
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--space-2);
+  padding: var(--space-4) var(--space-5);
+  border-top: 1px solid var(--border-primary);
+}
+
+/* ============================================
+   Modal de QR / Compartir
+   ============================================ */
+.qr-modal {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--space-3);
+}
+
+.qr-modal__canvas {
+  display: block;
+  width: 220px;
+  height: auto;
+  aspect-ratio: 1 / 1;
+  max-width: 100%;
+  padding: var(--space-2);
+  background: #ffffff;
+  border-radius: var(--radius-lg);
+}
+
+.qr-modal__hint {
+  font-size: var(--font-size-sm);
+  color: var(--text-secondary);
+  text-align: center;
+}
+
+.qr-modal__hint--error {
+  color: var(--color-error);
+}
+
+.qr-modal__url-label {
+  align-self: flex-start;
+  font-size: var(--font-size-xs);
+  font-weight: var(--font-weight-medium);
+  color: var(--text-secondary);
+}
+
+.qr-modal__url-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  width: 100%;
+}
+
+.qr-modal__url {
+  flex: 1 1 auto;
+  min-width: 0;
+  width: 100%;
+  padding: var(--space-2) var(--space-3);
+  background: var(--bg-primary);
+  border: 1px solid var(--border-primary);
+  border-radius: var(--radius-md);
+  color: var(--text-primary);
+  font-size: var(--font-size-sm);
+}
+
+.qr-modal__url-row .btn {
+  flex: 0 0 auto;
+}
+
+.qr-modal__tunnel {
+  width: 100%;
+  padding: var(--space-3);
+  background: rgba(74, 144, 226, 0.08);
+  border: 1px solid rgba(74, 144, 226, 0.35);
+  border-radius: var(--radius-lg);
+  text-align: left;
+}
+
+.qr-modal__tunnel-title {
+  margin-bottom: var(--space-1);
+  font-size: var(--font-size-sm);
+  font-weight: var(--font-weight-semibold);
+  color: var(--text-primary);
+}
+
+.qr-modal__tunnel-text {
+  font-size: var(--font-size-xs);
+  line-height: 1.5;
+  color: var(--text-secondary);
+}
+
+.qr-modal__tunnel-note {
+  margin-top: var(--space-2);
+  color: var(--text-tertiary);
+  overflow-wrap: anywhere;
+}
+
+.qr-modal__command-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  margin-top: var(--space-2);
+}
+
+.qr-modal__command {
+  flex: 1 1 160px;
+  min-width: 0;
+  padding: var(--space-2) var(--space-3);
+  background: var(--bg-primary);
+  border: 1px solid var(--border-primary);
+  border-radius: var(--radius-md);
+  color: var(--color-primary);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: var(--font-size-xs);
+  word-break: break-all;
+}
+
+@media (max-width: 480px) {
+  .qr-modal {
+    gap: var(--space-2);
+  }
+
+  .qr-modal__url-row,
+  .qr-modal__command-row {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .qr-modal__url-row .btn,
+  .qr-modal__command-row .btn {
+    width: 100%;
+  }
+}
+
+/* ============================================
+   Modal de Target MindAR
+   ============================================ */
+.target-modal {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
+.target-modal__status {
+  font-size: var(--font-size-sm);
+  font-weight: var(--font-weight-medium);
+  color: var(--text-primary);
+}
+
+.target-modal__link {
+  font-size: var(--font-size-xs);
+  color: var(--color-primary);
+  word-break: break-all;
+}
+
+.target-modal__file {
+  font-size: var(--font-size-sm);
+  color: var(--text-secondary);
+}
+
+.target-modal__hint {
+  font-size: var(--font-size-xs);
+  color: var(--text-tertiary);
+}
+
+.target-modal__hint--warning {
+  color: var(--color-error);
+}
+
+/* ============================================
+   Modal "Crear Target AR" (Dashboard)
+   ============================================ */
+.target-create-modal__intro {
+  font-size: var(--font-size-sm);
+  line-height: 1.5;
+  color: var(--text-secondary);
+}
+
+.target-create-modal__preview {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  aspect-ratio: 16 / 10;
+  overflow: hidden;
+  background: var(--bg-primary);
+  border: 1px dashed var(--border-secondary);
+  border-radius: var(--radius-lg);
+}
+
+.target-create-modal__preview:not(.is-empty) {
+  border-style: solid;
+  border-color: var(--border-primary);
+}
+
+.target-create-modal__image {
+  display: block;
+  max-width: 100%;
+  max-height: 100%;
+  object-fit: contain;
+}
+
+.target-create-modal__preview.is-empty .target-create-modal__image {
+  display: none;
+}
+
+.target-create-modal__placeholder {
+  padding: var(--space-3);
+  color: var(--text-tertiary);
+  font-size: var(--font-size-xs);
+  text-align: center;
+}
+
+.target-create-modal__preview:not(.is-empty) .target-create-modal__placeholder {
+  display: none;
+}
+
+.target-create-modal__filename {
+  font-size: var(--font-size-xs);
+  color: var(--text-tertiary);
+  overflow-wrap: anywhere;
+}
+
+.target-create-modal__select {
+  align-self: flex-start;
+}
+
+.target-create-modal__progress {
+  width: 100%;
+  height: 8px;
+  overflow: hidden;
+  background: var(--bg-primary);
+  border: 1px solid var(--border-primary);
+  border-radius: var(--radius-full);
+}
+
+.target-create-modal__progress-fill {
+  width: 0%;
+  height: 100%;
+  background: linear-gradient(90deg, var(--color-primary), var(--color-secondary));
+  border-radius: var(--radius-full);
+  transition: width 0.2s ease;
+}
+
+.target-create-modal__status {
+  min-height: 1.2em;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+
+.target-create-modal__status.is-success {
+  color: var(--color-primary);
+}
+
+.target-create-modal__fallback {
+  padding: var(--space-3);
+  background: var(--bg-primary);
+  border: 1px solid var(--border-primary);
+  border-radius: var(--radius-md);
+  font-size: var(--font-size-xs);
+  line-height: 1.5;
+  color: var(--text-secondary);
+}
+
+.target-create-modal__fallback summary {
+  cursor: pointer;
+  font-weight: var(--font-weight-medium);
+  color: var(--text-primary);
+}
+
+.target-create-modal__fallback p {
+  margin-top: var(--space-2);
+}
+
+.target-create-modal__fallback a {
+  color: var(--color-primary);
+  text-decoration: underline;
+  overflow-wrap: anywhere;
+}
+
+.target-create-modal__fallback code {
+  padding: 0 0.2em;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}

@@ -8,6 +8,7 @@
   --bg-primary: var(--color-cold-white); --bg-secondary: var(--color-white); --bg-tertiary: var(--color-blue-gray);
   --text-primary: var(--color-graphite); --text-secondary: #4a5a62; --text-tertiary: #6b7a82;
   --border-primary: var(--color-blue-gray); --border-secondary: #d0dce0;
+  --color-error: #D64545; --color-error-hover: #b83636;
   --shadow-color: rgba(38, 50, 56, 0.08);
 }
 [data-theme="dark"] {

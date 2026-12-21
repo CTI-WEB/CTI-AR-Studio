@@ -1,9 +1,28 @@
 import { createElement } from '@utils/dom';
 import { View } from '@components/View';
 import { Button } from '@components/Button';
+import { Modal } from '@components/Modal';
 import { ElementInspector } from './ElementInspector';
-import { editorActions } from './store/editorStore';
+import { editorActions, getProjectIdFromUrl, flushSave } from './store/editorStore';
 import { store } from '@core/Store';
+import { onViewCleanup } from '@core/lifecycle';
+import { getProject, uploadTargetFile, updateProjectTarget } from '@core/database';
+import { applyMediaTextureTransform } from '@utils/arTexture';
+import { buildMindarImageAttribute } from '@utils/mindarConfig';
+import { teardownARScene, guardMindarResize } from '@utils/arTeardown';
+import { ensureTransformControlsComponent, DEFAULT_GIZMO_SIZE } from '@utils/aframeTransformControls';
+import {
+  createAnimationRig,
+  applyNativeAnimation,
+  applyCssEffect,
+  applyModelAnimation,
+  cleanupAnimationTree
+} from '@utils/arAnimations';
+
+const DEFAULT_TARGET_SRC = 'https://raw.githubusercontent.com/hiukim/mind-ar-js/master/examples/image-tracking/assets/card-example/card.mind';
+
+// Distancia de la cámara en Modo Preview (los elementos viven en z≈0)
+const PREVIEW_CAMERA_POSITION = '0 0 2';
 
 export function EditorView() {
   const mainContainer = createElement('div', {
@@ -13,144 +32,1062 @@ export function EditorView() {
   const canvasArea = createElement('div', {
     attributes: { style: 'flex: 1; background: #000; position: relative; overflow: hidden;' }
   });
-  
+
   const sceneWrapper = createElement('div', { attributes: { id: 'ar-scene-container', style: 'width: 100%; height: 100%;' } });
   canvasArea.appendChild(sceneWrapper);
 
-  // Toolbar
-  const toolbar = createElement('div', {
-    attributes: { style: 'position: absolute; top: 1rem; left: 1rem; display: flex; gap: 0.5rem; z-index: 10;' }
+  const previewBadge = createElement('div', {
+    classNames: ['preview-badge'],
+    content: 'Modo Preview · edición libre sin target',
+    attributes: { style: 'display: none;' }
   });
-  
+  canvasArea.appendChild(previewBadge);
+
+  let sceneEl = null;
+  let sceneReady = false;
+  let isPreview = Boolean(store.get('isPreviewMode'));
+  let disposed = false;
+  let currentTargetSrc = DEFAULT_TARGET_SRC;
+  let currentProject = null;
+
+  const getSystem = () => (
+    sceneEl && sceneEl.systems ? sceneEl.systems['mindar-image-system'] : null
+  );
+
+  // ---------------------------------------------------------------------------
+  // Cámara MindAR: pausar/reanudar sin destruir el stream
+  // ---------------------------------------------------------------------------
+  const pauseTracking = () => {
+    const system = getSystem();
+    if (!system || !system.video) return;
+
+    try { system.video.pause(); } catch (error) { /* noop */ }
+
+    // system.pause() falla si el controller aún no está creado
+    if (system.controller) {
+      try { system.pause(); } catch (error) { /* noop */ }
+    }
+  };
+
+  const resumeTracking = () => {
+    const system = getSystem();
+    if (!system) return;
+
+    if (system.video && system.controller) {
+      try { system.unpause(); } catch (error) { /* noop */ }
+      return;
+    }
+
+    // La cámara nunca se arrancó (p. ej. el editor se abrió en Preview)
+    if (!system.video) {
+      try { system.start(); } catch (error) { /* noop */ }
+    }
+  };
+
+  // ---------------------------------------------------------------------------
+  // Modo Preview: espacio global sin target físico
+  // ---------------------------------------------------------------------------
+  const addPreviewLine = (root, start, end, color, opacity) => {
+    const line = document.createElement('a-entity');
+    line.setAttribute('line', `start: ${start}; end: ${end}; color: ${color}; opacity: ${opacity}`);
+    root.appendChild(line);
+  };
+
+  /**
+   * Suelo con cuadrícula + ejes XYZ en (0,0,0) para editar sin target.
+   * Solo son visibles cuando #preview-root está visible.
+   */
+  const buildPreviewHelpers = (root) => {
+    if (!root) return;
+
+    const floor = document.createElement('a-plane');
+    floor.setAttribute('position', '0 -1 0');
+    floor.setAttribute('rotation', '-90 0 0');
+    floor.setAttribute('width', '12');
+    floor.setAttribute('height', '12');
+    floor.setAttribute('color', '#151b24');
+    floor.setAttribute('opacity', '0.92');
+    root.appendChild(floor);
+
+    for (let i = -6; i <= 6; i += 1) {
+      addPreviewLine(root, `${i} -0.99 -6`, `${i} -0.99 6`, '#2c3a4d', 0.55);
+      addPreviewLine(root, `-6 -0.99 ${i}`, `6 -0.99 ${i}`, '#2c3a4d', 0.55);
+    }
+
+    // Ejes XYZ en el origen
+    addPreviewLine(root, '0 0 0', '1.5 0 0', '#ff5a5f', 0.95); // X
+    addPreviewLine(root, '0 0 0', '0 1.5 0', '#4cd964', 0.95); // Y
+    addPreviewLine(root, '0 0 0', '0 0 1.5', '#4a90e2', 0.95); // Z
+
+    const origin = document.createElement('a-sphere');
+    origin.setAttribute('position', '0 0 0');
+    origin.setAttribute('radius', '0.035');
+    origin.setAttribute('color', '#ffffff');
+    root.appendChild(origin);
+  };
+
+  /**
+   * Fuerza el ancla #target-root a la identidad mientras dura el Preview.
+   * MindAR podría emitir una última actualización de tracking después de
+   * pausar; al reafirmar la matriz en el microtask siguiente nos aseguramos
+   * de que los elementos permanezcan en el origen global.
+   */
+  const pinPreviewAnchor = () => {
+    if (!isPreview) return;
+    const targetRoot = sceneWrapper.querySelector('#target-root');
+    const anchor = targetRoot && targetRoot.object3D;
+    if (!anchor) return;
+
+    anchor.visible = true;
+    anchor.matrixAutoUpdate = false;
+    anchor.matrix.identity();
+    anchor.matrixWorldNeedsUpdate = true;
+  };
+
+  /**
+   * Aplica el estado de Preview a la escena ya creada:
+   *  - mantiene los elementos bajo #target-root (el ancla de MindAR) pero
+   *    fuerza su matriz a la identidad para que vivan en el origen global.
+   *    NO se reparentan entidades en el DOM: mover un elemento A-Frame
+   *    dispara disconnectedCallback y destruye sus componentes (material,
+   *    geometría, texturas).
+   *  - muestra el suelo/ejes de #preview-root y oculta ese contenedor en AR,
+   *  - habilita look-controls y recoloca la cámara,
+   *  - pausa/reanuda el tracking.
+   */
+  const applyPreviewMode = (force = false) => {
+    const previewRoot = sceneWrapper.querySelector('#preview-root');
+    const targetRoot = sceneWrapper.querySelector('#target-root');
+    if (!previewRoot || !targetRoot) return;
+
+    const wantPreview = Boolean(store.get('isPreviewMode'));
+
+    if (force || wantPreview !== isPreview) {
+      isPreview = wantPreview;
+    }
+
+    if (sceneEl) {
+      // El componente transform-controls consulta esta bandera para no
+      // reactivar look-controls si se sale de Preview mientras se arrastra.
+      sceneEl.__ctiPreviewMode = isPreview;
+    }
+
+    if (isPreview) {
+      pinPreviewAnchor();
+    } else if (targetRoot.object3D) {
+      // MindAR vuelve a gobernar visible/matriz al detectar el target
+      targetRoot.object3D.visible = false;
+    }
+
+    previewRoot.setAttribute('visible', isPreview);
+    if (previewRoot.object3D) previewRoot.object3D.visible = isPreview;
+
+    sceneWrapper.classList.toggle('is-preview', isPreview);
+    document.body.classList.toggle('ar-preview-mode', isPreview);
+    previewBadge.style.display = isPreview ? 'inline-flex' : 'none';
+
+    const camera = sceneEl && sceneEl.querySelector('a-camera');
+    if (camera) {
+      if (isPreview) {
+        camera.setAttribute('look-controls', 'enabled: true');
+        camera.setAttribute('position', PREVIEW_CAMERA_POSITION);
+        camera.setAttribute('rotation', '0 0 0');
+        // MindAR deja un near/far derivado de la cámara real que recorta los
+        // objetos a 2 unidades. En Preview usamos un plano de corte propio.
+        camera.setAttribute('camera', { near: 0.01, far: 1000, fov: 60 });
+      } else {
+        camera.setAttribute('look-controls', 'enabled: false');
+        camera.setAttribute('position', '0 0 0');
+        camera.setAttribute('rotation', '0 0 0');
+
+        const system = getSystem();
+        const trackingActive = Boolean(system && system.video && system.controller);
+
+        if (trackingActive) {
+          // Restaurar la proyección que calcula MindAR para el tracking
+          try { system._resize(); } catch (error) { /* noop */ }
+        } else {
+          // Valores por defecto de A-Frame hasta que arranque MindAR
+          camera.setAttribute('camera', { near: 0.005, far: 10000, fov: 80 });
+        }
+      }
+    }
+
+    if (!sceneReady) return;
+
+    if (isPreview) pauseTracking();
+    else resumeTracking();
+  };
+
+  // ---------------------------------------------------------------------------
+  // Modal de Target AR (.mind)
+  // ---------------------------------------------------------------------------
+  const openTargetModal = () => {
+    const projectId = store.get('currentProjectId') || getProjectIdFromUrl();
+
+    let modal;
+
+    const closeModal = () => {
+      if (modal && modal.parentNode) modal.parentNode.removeChild(modal);
+    };
+
+    const wrapper = createElement('div', { classNames: ['target-modal'] });
+
+    const statusText = createElement('p', {
+      classNames: ['target-modal__status'],
+      content: currentTargetSrc === DEFAULT_TARGET_SRC
+        ? 'Usando el target de ejemplo (card.mind).'
+        : 'Usando un target personalizado de este proyecto.'
+    });
+    wrapper.appendChild(statusText);
+
+    wrapper.appendChild(createElement('a', {
+      classNames: ['target-modal__link'],
+      attributes: {
+        href: currentTargetSrc,
+        target: '_blank',
+        rel: 'noopener noreferrer'
+      },
+      content: currentTargetSrc
+    }));
+
+    const fileInput = createElement('input', {
+      classNames: ['target-modal__file'],
+      attributes: {
+        type: 'file',
+        accept: '.mind,application/octet-stream'
+      }
+    });
+    wrapper.appendChild(fileInput);
+
+    wrapper.appendChild(createElement('p', {
+      classNames: ['target-modal__hint'],
+      content: 'Sube el archivo .mind generado con MindAR Image Targets Compiler. Se guardará en Supabase Storage y se usará en el Player.'
+    }));
+
+    if (!projectId) {
+      wrapper.appendChild(createElement('p', {
+        classNames: ['target-modal__hint', 'target-modal__hint--warning'],
+        content: 'Abre un proyecto desde el Dashboard para poder guardar un target propio.'
+      }));
+    }
+
+    const uploadBtn = Button({
+      variant: 'primary',
+      label: 'Subir target',
+      onClick: async () => {
+        const file = fileInput.files && fileInput.files[0];
+
+        if (!projectId) {
+          window.alert('Abre un proyecto desde el Dashboard para asociar el target.');
+          return;
+        }
+        if (!file) {
+          window.alert('Selecciona un archivo .mind.');
+          return;
+        }
+
+        uploadBtn.disabled = true;
+        uploadBtn.textContent = 'Subiendo...';
+
+        try {
+          const targetUrl = await uploadTargetFile(file, projectId);
+          await updateProjectTarget(projectId, targetUrl);
+
+          currentTargetSrc = targetUrl;
+          if (currentProject) currentProject.target_src = targetUrl;
+
+          closeModal();
+          restartScene(targetUrl);
+          console.log('Target MindAR actualizado:', targetUrl);
+        } catch (error) {
+          console.error('Error subiendo el target MindAR:', error);
+          window.alert('No se pudo subir el target. Revisa el bucket "ar-targets" y tus políticas de Storage.');
+          uploadBtn.disabled = false;
+          uploadBtn.textContent = 'Subir target';
+        }
+      }
+    });
+    wrapper.appendChild(uploadBtn);
+
+    const resetBtn = Button({
+      variant: 'outline',
+      label: 'Usar target de ejemplo',
+      onClick: async () => {
+        if (!projectId) return;
+
+        resetBtn.disabled = true;
+
+        try {
+          await updateProjectTarget(projectId, null);
+          currentTargetSrc = DEFAULT_TARGET_SRC;
+          if (currentProject) currentProject.target_src = null;
+
+          closeModal();
+          restartScene(DEFAULT_TARGET_SRC);
+        } catch (error) {
+          console.error('Error restableciendo el target MindAR:', error);
+          window.alert('No se pudo restablecer el target. Inténtalo de nuevo.');
+          resetBtn.disabled = false;
+        }
+      }
+    });
+
+    if (!projectId) {
+      uploadBtn.disabled = true;
+      resetBtn.disabled = true;
+    }
+    wrapper.appendChild(resetBtn);
+
+    modal = Modal({
+      title: 'Target AR (MindAR)',
+      content: wrapper,
+      actions: [
+        Button({ variant: 'outline', label: 'Cerrar', onClick: closeModal })
+      ],
+      onClose: closeModal
+    });
+
+    document.body.appendChild(modal);
+  };
+
+  // ---------------------------------------------------------------------------
+  // Toolbar
+  // ---------------------------------------------------------------------------
+  const toolbar = createElement('div', {
+    attributes: { style: 'position: absolute; top: 1rem; left: 1rem; display: flex; flex-wrap: wrap; gap: 0.5rem; z-index: 10;' }
+  });
+
   toolbar.appendChild(Button({ variant: 'primary', size: 'sm', label: '+ Cubo', onClick: () => editorActions.addElement('box') }));
   toolbar.appendChild(Button({ variant: 'primary', size: 'sm', label: '+ Texto', onClick: () => editorActions.addElement('text') }));
   toolbar.appendChild(Button({ variant: 'primary', size: 'sm', label: '+ Imagen', onClick: () => editorActions.addElement('image') }));
   toolbar.appendChild(Button({ variant: 'primary', size: 'sm', label: '+ Video', onClick: () => editorActions.addElement('video') }));
-  
+  toolbar.appendChild(Button({ variant: 'primary', size: 'sm', label: '+ Lottie', onClick: () => editorActions.addElement('lottie') }));
+  const modelBtn = Button({ variant: 'primary', size: 'sm', label: '+ Modelo 3D', onClick: () => editorActions.addElement('model-3d') });
+  modelBtn.title = 'Añade un modelo 3D (.glb/.gltf); súbelo desde el Inspector';
+  toolbar.appendChild(modelBtn);
+
+  // Acceso rápido al Lottie local public/heart.json (escala 0.5 para que no sea demasiado grande)
+  const heartButton = Button({
+    variant: 'primary',
+    size: 'sm',
+    label: 'Añadir Corazón',
+    onClick: () => editorActions.addElement('lottie', {
+      src: '/heart.json',
+      width: 1,
+      height: 1,
+      scale: { x: 0.5, y: 0.5, z: 0.5 }
+    })
+  });
+  heartButton.title = 'Añade un Lottie con /heart.json a escala 0.5';
+  toolbar.appendChild(heartButton);
+
+  const previewBtn = Button({
+    variant: 'outline',
+    size: 'sm',
+    label: 'Modo Preview',
+    onClick: () => editorActions.togglePreviewMode()
+  });
+  toolbar.appendChild(previewBtn);
+
+  const renderPreviewButton = (active) => {
+    previewBtn.textContent = active ? 'Salir de Preview' : 'Modo Preview';
+    previewBtn.classList.toggle('btn--primary', active);
+    previewBtn.classList.toggle('btn--outline', !active);
+    previewBtn.setAttribute('aria-pressed', active ? 'true' : 'false');
+    previewBtn.title = active
+      ? 'Volver al seguimiento del target físico'
+      : 'Editar sin apuntar al target físico (espacio libre)';
+  };
+  renderPreviewButton(Boolean(store.get('isPreviewMode')));
+
+  const targetBtn = Button({ variant: 'outline', size: 'sm', label: 'Target AR', onClick: openTargetModal });
+  targetBtn.disabled = true;
+  toolbar.appendChild(targetBtn);
+
   canvasArea.appendChild(toolbar);
+
+  // ---------------------------------------------------------------------------
+  // Panel flotante de herramientas del gizmo (solo visible en Modo Preview)
+  // ---------------------------------------------------------------------------
+  const gizmoPanel = createElement('div', {
+    classNames: ['gizmo-panel'],
+    attributes: { style: 'display: none;' }
+  });
+
+  gizmoPanel.appendChild(createElement('span', {
+    classNames: ['gizmo-panel__title'],
+    content: 'Gizmo'
+  }));
+
+  const GIZMO_MODE_BUTTONS = [
+    { mode: 'translate', label: 'Mover', title: 'Mover el objeto (arrastra los ejes rojo X, verde Y o azul Z)' },
+    { mode: 'rotate', label: 'Rotar', title: 'Rotar el objeto (arrastra los anillos de colores)' },
+    { mode: 'scale', label: 'Escalar', title: 'Escalar el objeto (arrastra los cubos de cada eje)' }
+  ];
+
+  const gizmoModeButtons = new Map();
+  GIZMO_MODE_BUTTONS.forEach(({ mode, label, title }) => {
+    const modeBtn = Button({
+      variant: 'outline',
+      size: 'sm',
+      label,
+      className: 'gizmo-panel__btn',
+      onClick: () => editorActions.setTransformMode(mode)
+    });
+    modeBtn.title = title;
+    modeBtn.dataset.mode = mode;
+    modeBtn.setAttribute('aria-label', `${label} objeto`);
+    gizmoModeButtons.set(mode, modeBtn);
+    gizmoPanel.appendChild(modeBtn);
+  });
+
+  const deselectBtn = Button({
+    variant: 'ghost',
+    size: 'sm',
+    label: 'Deseleccionar',
+    className: 'gizmo-panel__btn gizmo-panel__deselect',
+    onClick: () => editorActions.selectElement(null)
+  });
+  deselectBtn.title = 'Soltar la selección y ocultar el gizmo';
+  gizmoPanel.appendChild(deselectBtn);
+
+  const gizmoHint = createElement('span', {
+    classNames: ['gizmo-panel__hint'],
+    content: 'Selecciona un objeto en la escena o en la lista para moverlo, rotarlo o escalarlo.'
+  });
+  gizmoPanel.appendChild(gizmoHint);
+
+  // Panel de herramientas del gizmo: segunda fila de la barra superior
+  // (siempre visible sobre el canvas sin tapar la escena ni quedar bajo el fold)
+  toolbar.appendChild(gizmoPanel);
+
   mainContainer.appendChild(canvasArea);
   mainContainer.appendChild(ElementInspector());
 
-  let sceneReady = false;
-
-  const initScene = () => {
+  // ---------------------------------------------------------------------------
+  // Escena A-Frame
+  // ---------------------------------------------------------------------------
+  const initScene = (targetSrc = currentTargetSrc) => {
     if (sceneWrapper.innerHTML !== '') return;
-    
+
+    currentTargetSrc = targetSrc || DEFAULT_TARGET_SRC;
+
+    // autoStart: false -> nosotros controlamos cuándo arranca la cámara.
+    // Así abrir el editor en Modo Preview no enciende la webcam.
     sceneWrapper.innerHTML = `
-      <a-scene mindar-image="imageTargetSrc: https://raw.githubusercontent.com/hiukim/mind-ar-js/master/examples/image-tracking/assets/card-example/card.mind;" embedded renderer="alpha: true; colorManagement: true;" vr-mode-ui="enabled: false">
+      <a-scene mindar-image="${buildMindarImageAttribute({ targetSrc: currentTargetSrc, autoStart: false })}" embedded renderer="alpha: true; colorManagement: true;" vr-mode-ui="enabled: false">
         <a-assets></a-assets>
-        <a-camera position="0 0 0" look-controls="enabled: false"></a-camera>
+        <a-camera position="0 0 0" look-controls="enabled: false">
+          <a-entity cursor="rayOrigin: mouse; fuse: false" raycaster="objects: .editable"></a-entity>
+        </a-camera>
         <a-entity id="target-root" mindar-image-target="targetIndex: 0"></a-entity>
+        <a-entity id="preview-root" visible="false"></a-entity>
       </a-scene>
     `;
-    
-    const scene = sceneWrapper.querySelector('a-scene');
-    scene.addEventListener('loaded', () => {
-      console.log('A-Scene lista');
-      sceneReady = true;
-      syncScene();
-    });
-  };
 
-  const syncScene = () => {
-    if (!sceneReady) return;
-    const targetRoot = sceneWrapper.querySelector('#target-root');
-    const assetsRoot = sceneWrapper.querySelector('a-assets');
-    if (!targetRoot || !assetsRoot) return;
+    sceneEl = sceneWrapper.querySelector('a-scene');
+    sceneReady = false;
+    isPreview = false;
 
-    // Limpiar solo las entidades del target, no los assets
-    while (targetRoot.firstChild) {
-      targetRoot.removeChild(targetRoot.firstChild);
+    // Neutralizar el resize de MindAR antes de que arranque la cámara
+    guardMindarResize(getSystem());
+
+    buildPreviewHelpers(sceneWrapper.querySelector('#preview-root'));
+
+    // Si MindAR alcanza a emitir una actualización de tracking en Preview,
+    // reafirmar el ancla en la identidad justo después.
+    const targetRootEl = sceneWrapper.querySelector('#target-root');
+    if (targetRootEl) {
+      targetRootEl.addEventListener('targetUpdate', () => {
+        if (disposed || !isPreview) return;
+        Promise.resolve().then(pinPreviewAnchor);
+      });
     }
 
-    const elements = store.get('editorElements');
+    sceneEl.addEventListener('loaded', () => {
+      if (disposed) return;
+      console.log('A-Scene lista');
+      guardMindarResize(getSystem());
+      sceneReady = true;
+      applyPreviewMode(true);
+      syncScene();
+      syncGizmo();
+    });
 
-    elements.forEach(el => {
-      let tagName = 'a-entity';
-      if (el.type === 'box') tagName = 'a-box';
-      else if (el.type === 'text') tagName = 'a-text';
-      else if (el.type === 'image') tagName = 'a-plane';
-      else if (el.type === 'video') tagName = 'a-video';
+    // Si la cámara termina de iniciar estando en Preview, vuelve a pausarse
+    sceneEl.addEventListener('arReady', () => {
+      if (disposed) return;
+      if (store.get('isPreviewMode')) pauseTracking();
+    });
 
-      const entity = document.createElement(tagName);
-      entity.setAttribute('id', el.id);
-      entity.setAttribute('position', `${el.position.x} ${el.position.y} ${el.position.z}`);
-      entity.setAttribute('scale', `${el.scale.x} ${el.scale.y} ${el.scale.z}`);
-
-      if (el.type === 'box') {
-        entity.setAttribute('color', el.color || '#FF0000');
-      } else if (el.type === 'text') {
-        entity.setAttribute('value', el.value || 'Text');
-        entity.setAttribute('color', el.color || '#FFF');
-        entity.setAttribute('align', 'center');
-      } else if (el.type === 'image' || el.type === 'video') {
-        const assetId = `asset-${el.id}`;
-        let asset = assetsRoot.querySelector(`#${assetId}`);
-
-        // Crear dinámicamente el <video> o <img> nativo dentro de <a-assets>
-        if (!asset) {
-          asset = document.createElement(el.type === 'video' ? 'video' : 'img');
-          asset.id = assetId;
-          asset.setAttribute('src', el.src);
-
-          if (el.type === 'video') {
-            asset.setAttribute('loop', '');
-            asset.setAttribute('muted', '');
-            asset.setAttribute('playsinline', '');
-            asset.setAttribute('preload', 'auto');
-            asset.muted = true;
-            asset.playsInline = true;
-          }
-
-          assetsRoot.appendChild(asset);
-        }
-
-        const applyTexture = () => {
-          // Asignar el recurso a la entidad 3D mediante selector
-          entity.setAttribute('src', `#${assetId}`);
-
-          if (el.type === 'video') {
-            entity.setAttribute('width', el.width || 1.6);
-            entity.setAttribute('height', el.height || 0.9);
-            asset.play().catch(() => {
-              // Autoplay bloqueado: se reanudará con un gesto del usuario
-            });
-          } else {
-            entity.setAttribute('width', el.width || 1);
-            entity.setAttribute('height', el.height || 1);
-          }
-        };
-
-        const isVideo = el.type === 'video';
-        const isReady = isVideo
-          ? asset.readyState >= 2
-          : (asset.complete && asset.naturalWidth > 0);
-
-        // Esperar a que el asset tenga datos antes de crear la textura WebGL
-        if (isReady) {
-          applyTexture();
-        } else {
-          asset.addEventListener(isVideo ? 'loadeddata' : 'load', applyTexture, { once: true });
-        }
-      }
-
-      entity.addEventListener('click', (e) => {
-        e.stopPropagation();
-        editorActions.selectElement(el.id);
-      });
-
-      targetRoot.appendChild(entity);
+    sceneEl.addEventListener('arError', (event) => {
+      if (disposed) return;
+      console.warn('[CTI-AR] No se pudo iniciar la cámara AR:', event.detail);
     });
   };
 
-  store.subscribe('editorElements', syncScene);
-  store.subscribe('selectedElementId', syncScene);
+  const restartScene = (targetSrc) => {
+    if (sceneEl) sceneEl.__ctiPreviewMode = false;
+    detachGizmo();
+    teardownARScene(sceneEl, sceneWrapper, { removeContainer: false });
+    sceneEl = null;
+    sceneReady = false;
+    sceneWrapper.innerHTML = '';
+    sceneWrapper.classList.remove('is-preview');
+    initScene(targetSrc);
+  };
 
-  initScene();
+  const TAG_BY_TYPE = {
+    box: 'a-box',
+    text: 'a-text',
+    image: 'a-plane',
+    video: 'a-video',
+    lottie: 'a-entity',
+    'model-3d': 'a-gltf-model'
+  };
+
+  /**
+   * Crea la entidad raíz de un elemento con sus capas de animación:
+   *  root (.editable, transform base + gizmo + clase CSS)
+   *    └─ nativeLayer (atributo animation de A-Frame)
+   *         └─ cssLayer (puente cti-css-anim)
+   *              └─ visual (geometría/texto/media/Lottie, también .editable
+   *                        para que el raycaster del cursor lo intersecte)
+   */
+  const createEditorEntity = (el) => {
+    const id = String(el.id);
+    const root = document.createElement('a-entity');
+    root.setAttribute('id', id);
+    root.classList.add('editable', 'cti-element-root');
+    root.__editorProps = {};
+    root.addEventListener('click', (event) => {
+      event.stopPropagation();
+      // Ignorar el click que A-Frame emite al soltar el ratón sobre un
+      // objeto que estaba debajo del gizmo durante un arrastre.
+      if (sceneEl && (
+        sceneEl.__ctiGizmoDragging
+        || (sceneEl.__ctiGizmoDragEndedAt && Date.now() - sceneEl.__ctiGizmoDragEndedAt < 300)
+      )) {
+        return;
+      }
+      editorActions.selectElement(id);
+    });
+
+    const visual = document.createElement(TAG_BY_TYPE[el.type] || 'a-entity');
+    visual.classList.add('editable', 'cti-visual');
+    const parts = createAnimationRig(root, visual);
+    root.__editorParts = parts;
+    return root;
+  };
+
+  /**
+   * Actualiza un vector solo si cambió: evita que A-Frame reinicialice la
+   * entidad en cada sincronización (fuente de parpadeos y saltos).
+   */
+  const setVec3 = (entity, attribute, value) => {
+    if (!value) return;
+    const current = entity.getAttribute(attribute);
+    if (current
+      && current.x === value.x
+      && current.y === value.y
+      && current.z === value.z) {
+      return;
+    }
+    entity.setAttribute(attribute, `${value.x} ${value.y} ${value.z}`);
+  };
+
+  const disposeAsset = (asset) => {
+    if (!asset) return;
+
+    if (asset.srcObject) {
+      asset.srcObject.getTracks().forEach(track => track.stop());
+    }
+
+    if (asset.tagName === 'VIDEO') {
+      try { asset.pause(); } catch (error) { /* noop */ }
+      asset.removeAttribute('src');
+      try { asset.load(); } catch (error) { /* noop */ }
+    }
+
+    asset.remove();
+  };
+
+  /**
+   * Sincroniza la escena de forma incremental: actualiza las entidades que ya
+   * existen, crea las nuevas y elimina las que ya no están en el store.
+   * Los elementos viven siempre en #target-root (el ancla de MindAR); en
+   * Modo Preview applyPreviewMode fija ese ancla en la identidad.
+   */
+  const syncScene = () => {
+    if (!sceneReady) return;
+
+    const root = sceneWrapper.querySelector('#target-root');
+    const assetsRoot = sceneWrapper.querySelector('a-assets');
+    if (!root || !assetsRoot) return;
+
+    const elements = store.get('editorElements') || [];
+    const activeIds = new Set();
+    const existing = new Map();
+    // Las animaciones CSS y nativas solo se reproducen en Modo Preview
+    // (en el Player siempre están activas). Lottie se renderiza siempre.
+    const animationsActive = isPreview;
+
+    Array.from(root.children).forEach(child => {
+      if (child.id) existing.set(child.id, child);
+    });
+
+    elements.forEach(el => {
+      const id = String(el.id);
+      activeIds.add(id);
+
+      let entity = existing.get(id) || null;
+      if (entity) existing.delete(id);
+
+      if (!entity) {
+        entity = createEditorEntity(el);
+        root.appendChild(entity);
+      }
+
+      const parts = entity.__editorParts || null;
+      const visual = parts ? parts.visual : entity;
+
+      // Mientras el gizmo arrastra este objeto, TransformControls es dueño de
+      // su transformación: no pisarla desde el store hasta soltar.
+      const gizmoComponent = entity.components && entity.components['transform-controls'];
+      const gizmoControls = gizmoComponent && gizmoComponent.controls;
+      const isDraggingGizmo = Boolean(
+        gizmoControls
+        && gizmoControls.dragging
+        && gizmoControls.object === entity.object3D
+      );
+
+      if (!isDraggingGizmo) {
+        setVec3(entity, 'position', el.position || { x: 0, y: 0, z: 0.01 });
+        setVec3(entity, 'scale', el.scale || { x: 1, y: 1, z: 1 });
+        setVec3(entity, 'rotation', el.rotation || { x: 0, y: 0, z: 0 });
+      }
+
+      // Animaciones: capa nativa A-Frame + puente de efecto CSS
+      if (parts) {
+        applyNativeAnimation(parts.nativeLayer, el.animation, animationsActive);
+        applyCssEffect(entity, parts.cssLayer, el.cssEffect, animationsActive);
+      }
+
+      if (el.type === 'box') {
+        const color = el.color || '#FF0000';
+        if (entity.__editorProps.color !== color) {
+          visual.setAttribute('color', color);
+          entity.__editorProps.color = color;
+        }
+        return;
+      }
+
+      if (el.type === 'text') {
+        const value = el.value || 'Text';
+        const color = el.color || '#FFF';
+
+        if (entity.__editorProps.value !== value) {
+          visual.setAttribute('value', value);
+          entity.__editorProps.value = value;
+        }
+        if (entity.__editorProps.color !== color) {
+          visual.setAttribute('color', color);
+          entity.__editorProps.color = color;
+        }
+        if (entity.__editorProps.align !== 'center') {
+          visual.setAttribute('align', 'center');
+          entity.__editorProps.align = 'center';
+        }
+        return;
+      }
+
+      if (el.type === 'lottie') {
+        const src = typeof el.src === 'string' ? el.src.trim() : '';
+        const width = Number(el.width) > 0 ? Number(el.width) : 1;
+        const height = Number(el.height) > 0 ? Number(el.height) : 1;
+        const sig = src ? `${src}|${width}|${height}` : '';
+
+        if (visual.__ctiLottieSig !== sig) {
+          visual.__ctiLottieSig = sig;
+          if (sig) {
+            visual.setAttribute('cti-lottie', { src, width, height });
+          } else {
+            visual.removeAttribute('cti-lottie');
+          }
+        }
+        return;
+      }
+
+      if (el.type === 'model-3d') {
+        const src = typeof el.src === 'string' ? el.src.trim() : '';
+
+        if (entity.__editorProps.modelSrc !== src) {
+          entity.__editorProps.modelSrc = src;
+          if (src) {
+            // Componente nativo de A-Frame 1.6: descarga el .glb/.gltf y monta
+            // su escena Three.js en la entidad. `gltf-model` es de una sola
+            // propiedad: recibe directamente la URL (no un objeto {src}).
+            visual.setAttribute('gltf-model', src);
+          } else {
+            // Sin URL: retirar el componente limpia el modelo anterior.
+            visual.removeAttribute('gltf-model');
+          }
+        }
+
+        // Las animaciones embebidas del GLB (clips de esqueleto/morph) se
+        // reproducen en Modo Preview; fuera de Preview quedan pausadas.
+        // El componente sigue montado para liberar recursos al eliminar.
+        applyModelAnimation(visual, animationsActive && el.playAnimations !== false);
+        return;
+      }
+
+      if (el.type !== 'image' && el.type !== 'video') return;
+
+      const isVideo = el.type === 'video';
+      const assetId = `asset-${id}`;
+      let asset = assetsRoot.querySelector(`#${assetId}`);
+      let srcChanged = false;
+
+      // Crear dinámicamente el <video> o <img> nativo dentro de <a-assets>
+      if (!asset) {
+        asset = document.createElement(isVideo ? 'video' : 'img');
+        asset.id = assetId;
+        srcChanged = true;
+
+        // crossorigin DEBE asignarse antes de src para que el recurso
+        // pueda usarse como textura WebGL sin SecurityError (texSubImage2D).
+        asset.setAttribute('crossorigin', 'anonymous');
+        asset.crossOrigin = 'anonymous';
+
+        if (isVideo) {
+          asset.setAttribute('loop', '');
+          asset.setAttribute('muted', '');
+          asset.setAttribute('playsinline', '');
+          asset.setAttribute('preload', 'auto');
+          asset.muted = true;
+          asset.playsInline = true;
+        }
+
+        asset.__editorSrc = el.src;
+        asset.setAttribute('src', el.src);
+        assetsRoot.appendChild(asset);
+      } else if (asset.__editorSrc !== el.src) {
+        // Si el usuario cambió la URL desde el inspector, recargar el asset
+        asset.__editorSrc = el.src;
+        asset.setAttribute('src', el.src);
+        srcChanged = true;
+      }
+
+      if (entity.__assetId !== assetId) {
+        visual.setAttribute('src', `#${assetId}`);
+        entity.__assetId = assetId;
+      }
+
+      const width = Number(el.width) || (isVideo ? 1.6 : 1);
+      const height = Number(el.height) || (isVideo ? 0.9 : 1);
+
+      if (entity.__editorProps.width !== width) {
+        visual.setAttribute('width', width);
+        entity.__editorProps.width = width;
+      }
+      if (entity.__editorProps.height !== height) {
+        visual.setAttribute('height', height);
+        entity.__editorProps.height = height;
+      }
+
+      const applyTexture = () => {
+        applyMediaTextureTransform(visual, el, asset);
+
+        if (isVideo && asset.paused) {
+          asset.play().catch(() => {
+            // Autoplay bloqueado: se reanudará con un gesto del usuario
+          });
+        }
+      };
+
+      const isReady = isVideo
+        ? asset.readyState >= 2
+        : (asset.complete && asset.naturalWidth > 0);
+
+      // Esperar a que el asset tenga datos antes de crear la textura WebGL
+      if (isReady) {
+        applyTexture();
+      }
+      if (!isReady || srcChanged) {
+        asset.addEventListener(isVideo ? 'loadeddata' : 'load', applyTexture, { once: true });
+      }
+    });
+
+    // Eliminar entidades que ya no están en el store (limpiando animaciones/Lottie)
+    existing.forEach(entity => {
+      cleanupAnimationTree(entity);
+      entity.remove();
+    });
+
+    // Eliminar assets huérfanos (imágenes/videos de elementos borrados)
+    Array.from(assetsRoot.children).forEach(asset => {
+      const assetId = asset.id || '';
+      if (!assetId.startsWith('asset-')) return;
+
+      const elementId = assetId.slice('asset-'.length);
+      if (!activeIds.has(elementId)) disposeAsset(asset);
+    });
+  };
+
+  // ---------------------------------------------------------------------------
+  // Gizmo de edición (transform-controls) — solo en Modo Preview
+  // ---------------------------------------------------------------------------
+  const GIZMO_SIZE = DEFAULT_GIZMO_SIZE;
+  let activeGizmoEntity = null;
+  let activeGizmoHandler = null;
+
+  const getTransformMode = () => {
+    const mode = store.get('transformMode');
+    return ['translate', 'rotate', 'scale'].includes(mode) ? mode : 'translate';
+  };
+
+  const renderGizmoPanel = () => {
+    const selectedId = store.get('selectedElementId');
+    const hasSelection = Boolean(
+      isPreview
+      && selectedId !== null
+      && selectedId !== undefined
+      && selectedId !== ''
+      && (store.get('editorElements') || []).some(el => String(el.id) === String(selectedId))
+    );
+    const mode = getTransformMode();
+
+    gizmoPanel.style.display = isPreview ? 'flex' : 'none';
+
+    gizmoModeButtons.forEach((modeBtn, btnMode) => {
+      const isActive = btnMode === mode;
+      modeBtn.disabled = !hasSelection;
+      modeBtn.classList.toggle('btn--primary', isActive);
+      modeBtn.classList.toggle('btn--outline', !isActive);
+      modeBtn.setAttribute('aria-pressed', isActive ? 'true' : 'false');
+    });
+
+    deselectBtn.disabled = !hasSelection;
+    gizmoHint.style.display = hasSelection ? 'none' : 'inline';
+  };
+
+  const getSelectedEntity = () => {
+    if (!sceneReady || !isPreview || !sceneEl) return null;
+
+    const selectedId = store.get('selectedElementId');
+    if (selectedId === null || selectedId === undefined || selectedId === '') return null;
+
+    const key = String(selectedId);
+    const elements = store.get('editorElements') || [];
+    if (!elements.some(el => String(el.id) === key)) return null;
+
+    const root = sceneWrapper.querySelector('#target-root');
+    if (!root) return null;
+
+    return Array.from(root.children).find(child => child.id === key) || null;
+  };
+
+  /**
+   * Quita transform-controls de la entidad activa y limpia su listener.
+   * El componente, al removerse, hace detach + dispose del gizmo.
+   */
+  const detachGizmo = () => {
+    const entity = activeGizmoEntity;
+    const handler = activeGizmoHandler;
+    activeGizmoEntity = null;
+    activeGizmoHandler = null;
+
+    if (sceneEl) sceneEl.__ctiGizmoDragging = false;
+    if (!entity) return;
+
+    if (handler) {
+      try { entity.removeEventListener('object3DUpdated', handler); } catch (error) { /* noop */ }
+    }
+
+    try {
+      if (entity.components && entity.components['transform-controls']) {
+        entity.removeAttribute('transform-controls');
+      }
+    } catch (error) {
+      console.warn('[CTI-AR] No se pudo retirar el gizmo:', error);
+    }
+  };
+
+  const createGizmoUpdateHandler = (entityId) => (event) => {
+    if (disposed) return;
+    if (String(store.get('selectedElementId')) !== entityId) return;
+
+    const detail = (event && event.detail) || {};
+    const updates = {};
+    if (detail.position) updates.position = detail.position;
+    if (detail.rotation) updates.rotation = detail.rotation;
+    if (detail.scale) updates.scale = detail.scale;
+    if (!Object.keys(updates).length) return;
+
+    editorActions.updateElement(entityId, updates);
+  };
+
+  /**
+   * Mantiene el componente transform-controls en la entidad seleccionada:
+   *  - Solo se adjunta en Modo Preview y con un elemento seleccionado.
+   *  - Al deseleccionar, cambiar de elemento, salir de Preview o eliminar
+   *    el elemento se retira el componente (libera geometrías/materiales).
+   */
+  const syncGizmo = () => {
+    if (disposed) return;
+
+    const entity = getSelectedEntity();
+    if (!entity) {
+      detachGizmo();
+      renderGizmoPanel();
+      return;
+    }
+
+    if (activeGizmoEntity && activeGizmoEntity !== entity) {
+      detachGizmo();
+    }
+
+    const mode = getTransformMode();
+    const component = entity.components && entity.components['transform-controls'];
+
+    if (!component) {
+      if (activeGizmoEntity === entity && activeGizmoHandler) {
+        entity.removeEventListener('object3DUpdated', activeGizmoHandler);
+        activeGizmoHandler = null;
+      }
+
+      const handler = createGizmoUpdateHandler(entity.id);
+      entity.addEventListener('object3DUpdated', handler);
+      activeGizmoEntity = entity;
+      activeGizmoHandler = handler;
+
+      if (!ensureTransformControlsComponent()) {
+        detachGizmo();
+        renderGizmoPanel();
+        return;
+      }
+
+      entity.setAttribute('transform-controls', `mode: ${mode}; space: world; size: ${GIZMO_SIZE}`);
+      renderGizmoPanel();
+      return;
+    }
+
+    if (component.data && component.data.mode !== mode) {
+      entity.setAttribute('transform-controls', 'mode', mode);
+    }
+
+    renderGizmoPanel();
+  };
+
+  const boot = async () => {
+    const projectId = getProjectIdFromUrl();
+
+    // Cargar el proyecto indicado en la URL; si no hay ID, empezar con una escena vacía
+    if (projectId) {
+      store.set('currentProjectId', projectId);
+      // Evitar mostrar los elementos del proyecto anterior mientras llega la respuesta
+      store.set('editorElements', []);
+      store.set('selectedElementId', null);
+
+      try {
+        const project = await getProject(projectId);
+        if (disposed) return;
+
+        currentProject = project;
+        currentTargetSrc = project.target_src || DEFAULT_TARGET_SRC;
+
+        const elements = Array.isArray(project.scene_data) ? project.scene_data : [];
+        // Normalizar IDs a string: evita que un ID numérico antiguo no coincida
+        // al seleccionar/editar/eliminar elementos.
+        const normalizedElements = elements.map(el => ({ ...el, id: String(el.id) }));
+        store.set('editorElements', normalizedElements);
+        store.set('selectedElementId', null);
+        console.log(`Proyecto cargado desde Supabase: ${project.name || project.id}`);
+      } catch (error) {
+        if (disposed) return;
+        console.error('No se pudo cargar el proyecto desde Supabase:', error);
+        alert('No se pudo cargar el proyecto. Revisa la consola y tu configuración de Supabase.');
+      }
+    } else {
+      store.set('currentProjectId', null);
+      store.set('editorElements', []);
+      store.set('selectedElementId', null);
+    }
+
+    if (disposed) return;
+    initScene(currentTargetSrc);
+    targetBtn.disabled = false;
+  };
+
+  // ---------------------------------------------------------------------------
+  // Suscripciones y limpieza de la vista
+  // ---------------------------------------------------------------------------
+  const unsubscribes = [];
+
+  unsubscribes.push(store.subscribe('editorElements', () => {
+    syncScene();
+    syncGizmo();
+  }));
+
+  unsubscribes.push(store.subscribe('selectedElementId', () => {
+    syncGizmo();
+  }));
+
+  unsubscribes.push(store.subscribe('transformMode', () => {
+    syncGizmo();
+  }));
+
+  unsubscribes.push(store.subscribe('isPreviewMode', (value) => {
+    const active = Boolean(value);
+    renderPreviewButton(active);
+    applyPreviewMode();
+    syncScene();
+    syncGizmo();
+  }));
+
+  renderGizmoPanel();
+
+  /**
+   * Libera cámara, stream de video, render y contenedor al salir del editor.
+   * Idempotente: Router/App pueden llamarla y además se escucha hashchange
+   * y pagehide como red de seguridad.
+   */
+  const releaseEditor = () => {
+    if (disposed) return;
+    disposed = true;
+
+    window.removeEventListener('hashchange', releaseEditor);
+    window.removeEventListener('pagehide', releaseEditor);
+
+    unsubscribes.forEach((unsubscribe) => {
+      try { unsubscribe(); } catch (error) { /* noop */ }
+    });
+
+    flushSave().catch(() => {});
+
+    // Cerrar el modal de Target si quedó abierto
+    document.querySelectorAll('body > .modal-overlay').forEach((el) => el.remove());
+
+    if (sceneEl) sceneEl.__ctiPreviewMode = false;
+    detachGizmo();
+
+    const sceneToTearDown = sceneEl;
+    sceneEl = null;
+    sceneReady = false;
+    teardownARScene(sceneToTearDown, sceneWrapper, { removeContainer: true });
+    sceneWrapper.classList.remove('is-preview');
+  };
+
+  onViewCleanup(releaseEditor);
+  window.addEventListener('hashchange', releaseEditor, { once: true });
+  window.addEventListener('pagehide', releaseEditor, { once: true });
+
+  boot();
 
   return View({
     title: 'Editor Visual AR',
-    description: 'Soporta Cubos, Texto, Imágenes y Videos',
+    description: 'Soporta Cubos, Texto, Imágenes, Videos, Lottie, Modelos 3D y animaciones',
     content: mainContainer
   });
 }

@@ -11,5 +11,12 @@ export default defineConfig({
     '@services': resolve(__dirname, 'src/services'), '@utils': resolve(__dirname, 'src/utils'),
     '@styles': resolve(__dirname, 'src/styles')
   }},
-  server: { port: 3000, open: true }
+  server: {
+    host: true,          // 0.0.0.0: acepta conexiones de la LAN y del túnel
+    port: 3000,
+    strictPort: true,    // si 3000 está ocupado, falla en vez de cambiar de puerto
+    open: true,
+    cors: true,          // permite peticiones cross-origin en desarrollo
+    allowedHosts: true   // Vite 5.4.12+ bloquea Hosts desconocidos; permite *.ngrok-free.app
+  }
 });

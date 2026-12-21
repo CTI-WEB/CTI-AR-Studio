@@ -1,0 +1,284 @@
+import { createElement } from '@utils/dom';
+import { getProject } from '@core/database';
+import { onViewCleanup } from '@core/lifecycle';
+import { getProjectIdFromUrl } from '@modules/editor/store/editorStore';
+import { applyMediaTextureTransform } from '@utils/arTexture';
+import { buildMindarImageAttribute, limitMobileCameraResolution, isMobileDevice } from '@utils/mindarConfig';
+import { teardownARScene, guardMindarResize } from '@utils/arTeardown';
+import {
+  createAnimationRig,
+  applyNativeAnimation,
+  applyCssEffect,
+  applyModelAnimation
+} from '@utils/arAnimations';
+
+// Target de ejemplo para proyectos que todavía no tienen uno propio
+const DEFAULT_TARGET_SRC = 'https://raw.githubusercontent.com/hiukim/mind-ar-js/master/examples/image-tracking/assets/card-example/card.mind';
+
+const TAG_BY_TYPE = {
+  box: 'a-box',
+  text: 'a-text',
+  image: 'a-plane',
+  video: 'a-video',
+  lottie: 'a-entity',
+  'model-3d': 'a-gltf-model'
+};
+
+// Densidad máxima de píxeles del canvas WebGL del Player. A-Frame usa
+// window.devicePixelRatio (3 en la mayoría de móviles): bajar a 1.5 reduce
+// ~4× los píxeles a sombrear en móvil y a 2 en escritorio, manteniendo nitidez.
+const MOBILE_MAX_PIXEL_RATIO = 1.5;
+const DESKTOP_MAX_PIXEL_RATIO = 2;
+
+const getPlayerPixelRatio = () => {
+  const dpr = Number(window.devicePixelRatio) || 1;
+  const cap = isMobileDevice() ? MOBILE_MAX_PIXEL_RATIO : DESKTOP_MAX_PIXEL_RATIO;
+  return Math.min(dpr, cap);
+};
+
+export function PlayerView() {
+  const container = createElement('div', {
+    classNames: ['player-view'],
+    attributes: { id: 'player-view' }
+  });
+
+  const status = createElement('div', {
+    classNames: ['player-status'],
+    content: 'Cargando experiencia AR...'
+  });
+  container.appendChild(status);
+
+  const showError = (message) => {
+    status.textContent = message;
+    status.classList.add('player-status--error');
+  };
+
+  let sceneEl = null;
+  let disposed = false;
+  let restoreCameraConstraints = () => {};
+  let removePixelRatioCap = () => {};
+
+  /**
+   * Libera cámara, stream, render y contenedor al salir del Player.
+   * La llama el Router/App (lifecycle) y también los listeners de hashchange
+   * y pagehide como red de seguridad. Idempotente.
+   */
+  const releasePlayer = () => {
+    if (disposed) return;
+    disposed = true;
+
+    window.removeEventListener('hashchange', releasePlayer);
+    window.removeEventListener('pagehide', releasePlayer);
+
+    // Restaurar getUserMedia (el límite de resolución solo aplica al Player).
+    restoreCameraConstraints();
+    restoreCameraConstraints = () => {};
+
+    // Quitar listeners de resize/orientación del límite de pixel ratio.
+    removePixelRatioCap();
+    removePixelRatioCap = () => {};
+
+    const sceneToTearDown = sceneEl;
+    sceneEl = null;
+    teardownARScene(sceneToTearDown, container, { removeContainer: true });
+  };
+
+  onViewCleanup(releasePlayer);
+  window.addEventListener('hashchange', releasePlayer, { once: true });
+  window.addEventListener('pagehide', releasePlayer, { once: true });
+
+  const projectId = getProjectIdFromUrl();
+
+  if (!projectId) {
+    showError('No se indicó ningún proyecto. Abre un enlace tipo #/player/<id>.');
+    return container;
+  }
+
+  const buildScene = (sceneData, targetSrc = DEFAULT_TARGET_SRC) => {
+    if (disposed) return;
+
+    // En móviles, pedir 640×480 a la cámara antes de que autoStart la encienda
+    // (MindAR no expone constraints de resolución propios).
+    restoreCameraConstraints();
+    restoreCameraConstraints = limitMobileCameraResolution();
+
+    container.innerHTML = `
+      <a-scene
+        embedded
+        mindar-image="${buildMindarImageAttribute({ targetSrc, autoStart: true })}"
+        renderer="antialias: false; alpha: true; colorManagement: true; powerPreference: high-performance;"
+        shadow="enabled: false; autoUpdate: false"
+        vr-mode-ui="enabled: false"
+        device-orientation-permission-ui="enabled: false">
+        <a-assets></a-assets>
+        <a-camera position="0 0 0" look-controls="enabled: false"></a-camera>
+        <a-entity id="player-target-root" mindar-image-target="targetIndex: 0"></a-entity>
+      </a-scene>
+    `;
+
+    const scene = container.querySelector('a-scene');
+    sceneEl = scene;
+
+    // Límite de devicePixelRatio del canvas WebGL del Player (el vídeo de
+    // cámara y el CSS no se ven afectados; solo la resolución interna del
+    // renderer). Se aplica en cuanto existe el renderer y tras cada resize.
+    const applyPixelRatioCap = () => {
+      if (disposed || !sceneEl || !sceneEl.renderer) return;
+      const renderer = sceneEl.renderer;
+      const targetRatio = getPlayerPixelRatio();
+      if (Math.abs(renderer.getPixelRatio() - targetRatio) > 0.001) {
+        renderer.setPixelRatio(targetRatio);
+      }
+    };
+
+    removePixelRatioCap();
+    applyPixelRatioCap();
+    scene.addEventListener('loaded', applyPixelRatioCap, { once: true });
+    scene.addEventListener('renderstart', applyPixelRatioCap, { once: true });
+    window.addEventListener('resize', applyPixelRatioCap);
+    window.addEventListener('orientationchange', applyPixelRatioCap);
+    removePixelRatioCap = () => {
+      window.removeEventListener('resize', applyPixelRatioCap);
+      window.removeEventListener('orientationchange', applyPixelRatioCap);
+    };
+
+    // Neutralizar el resize de MindAR antes de que autoStart arranque la cámara
+    const mindarSystem = scene.systems && scene.systems['mindar-image-system'];
+    guardMindarResize(mindarSystem);
+    scene.addEventListener('loaded', () => {
+      guardMindarResize(scene.systems && scene.systems['mindar-image-system']);
+    }, { once: true });
+
+    const assetsRoot = scene.querySelector('a-assets');
+    const targetRoot = scene.querySelector('#player-target-root');
+
+    // Mantener el overlay de estado hasta que A-Frame termine de inicializar
+    container.appendChild(status);
+    scene.addEventListener('loaded', () => status.remove(), { once: true });
+
+    const elements = Array.isArray(sceneData) ? sceneData : [];
+
+    elements.forEach(el => {
+      // Raíz del elemento: transformación base (store). Las animaciones se
+      // montan en capas hijas para no pelear con la posición/rotación/escala.
+      const entity = document.createElement('a-entity');
+      entity.classList.add('cti-element-root');
+
+      const position = el.position || { x: 0, y: 0, z: 0.5 };
+      const scale = el.scale || { x: 1, y: 1, z: 1 };
+      const rotation = el.rotation || { x: 0, y: 0, z: 0 };
+
+      entity.setAttribute('position', `${position.x} ${position.y} ${position.z}`);
+      entity.setAttribute('scale', `${scale.x} ${scale.y} ${scale.z}`);
+      entity.setAttribute('rotation', `${rotation.x} ${rotation.y} ${rotation.z}`);
+
+      const visual = document.createElement(TAG_BY_TYPE[el.type] || 'a-entity');
+      visual.classList.add('cti-visual');
+      const parts = createAnimationRig(entity, visual);
+
+      // En el Player las animaciones CSS y nativas siempre están activas
+      applyNativeAnimation(parts.nativeLayer, el.animation, true);
+      applyCssEffect(entity, parts.cssLayer, el.cssEffect, true);
+
+      if (el.type === 'box') {
+        visual.setAttribute('color', el.color || '#FF0000');
+      } else if (el.type === 'text') {
+        visual.setAttribute('value', el.value || 'Text');
+        visual.setAttribute('color', el.color || '#FFF');
+        visual.setAttribute('align', 'center');
+      } else if (el.type === 'lottie') {
+        const src = typeof el.src === 'string' ? el.src.trim() : '';
+        if (src) {
+          visual.setAttribute('cti-lottie', {
+            src,
+            width: Number(el.width) > 0 ? Number(el.width) : 1,
+            height: Number(el.height) > 0 ? Number(el.height) : 1
+          });
+        }
+      } else if (el.type === 'model-3d') {
+        const src = typeof el.src === 'string' ? el.src.trim() : '';
+        if (src) {
+          // Modelo glTF/GLB con el componente nativo de A-Frame (de una sola
+          // propiedad: recibe la URL directamente). Las animaciones embebidas
+          // las reproduce `cti-gltf-anim` (ver createAnimationRig).
+          visual.setAttribute('gltf-model', src);
+          applyModelAnimation(visual, el.playAnimations !== false);
+        }
+      } else if (el.type === 'image' || el.type === 'video') {
+        const assetId = `player-asset-${el.id}`;
+        const asset = document.createElement(el.type === 'video' ? 'video' : 'img');
+
+        asset.id = assetId;
+
+        // CORS antes de src: necesario para usar el recurso como textura WebGL
+        asset.setAttribute('crossorigin', 'anonymous');
+        asset.crossOrigin = 'anonymous';
+
+        if (el.type === 'video') {
+          asset.setAttribute('loop', '');
+          asset.setAttribute('muted', '');
+          asset.setAttribute('playsinline', '');
+          asset.setAttribute('webkit-playsinline', '');
+          asset.setAttribute('preload', 'auto');
+          asset.muted = true;
+          asset.playsInline = true;
+        }
+
+        asset.setAttribute('src', el.src);
+        assetsRoot.appendChild(asset);
+
+        const applyTexture = () => {
+          visual.setAttribute('src', `#${assetId}`);
+
+          if (el.type === 'video') {
+            visual.setAttribute('width', el.width || 1.6);
+            visual.setAttribute('height', el.height || 0.9);
+            asset.play().catch(() => {
+              // Autoplay bloqueado: el usuario puede tocar el video para reproducirlo
+            });
+          } else {
+            visual.setAttribute('width', el.width || 1);
+            visual.setAttribute('height', el.height || 1);
+          }
+
+          applyMediaTextureTransform(visual, el, asset);
+        };
+
+        const isVideo = el.type === 'video';
+        const isReady = isVideo
+          ? asset.readyState >= 2
+          : (asset.complete && asset.naturalWidth > 0);
+
+        if (isReady) {
+          applyTexture();
+        } else {
+          asset.addEventListener(isVideo ? 'loadeddata' : 'load', applyTexture, { once: true });
+        }
+
+        // Desbloquear reproducción con un toque en móviles
+        entity.addEventListener('click', () => {
+          if (isVideo) asset.play().catch(() => {});
+        });
+      }
+
+      targetRoot.appendChild(entity);
+    });
+  };
+
+  (async () => {
+    try {
+      const project = await getProject(projectId);
+      if (disposed) return;
+      buildScene(
+        project.scene_data,
+        project.target_src || DEFAULT_TARGET_SRC
+      );
+    } catch (error) {
+      if (disposed) return;
+      console.error('Error cargando la experiencia AR:', error);
+      showError('No se pudo cargar esta experiencia AR. Comprueba el enlace e inténtalo de nuevo.');
+    }
+  })();
+
+  return container;
+}

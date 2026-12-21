@@ -6,5 +6,6 @@ export const routes = [
   { path: '/publications', label: 'Publicaciones', icon: 'share', module: 'publications' },
   { path: '/settings', label: 'Configuración', icon: 'settings', module: 'settings' },
   { path: '/editor', label: 'Editor AR', icon: 'layout', module: 'editor' },
+  { path: '/player', label: 'Player AR', icon: 'play', module: 'player', hidden: true },
   { path: '/test-video', label: 'Prueba Video', icon: 'play', module: 'test' }
 ];

@@ -1,75 +1,1134 @@
 import { createElement } from '@utils/dom';
+import { Button } from '@components/Button';
 import { store } from '@core/Store';
-import { editorActions } from './store/editorStore';
+import { onViewCleanup } from '@core/lifecycle';
+import { editorActions, getProjectIdFromUrl } from './store/editorStore';
+import { uploadAssetFile } from '@core/database';
+import {
+  CSS_EFFECT_OPTIONS,
+  DEFAULT_ANIMATION_TO,
+  normalizeAnimation,
+  createDefaultAnimation
+} from '@utils/animationConfig';
+
+const TYPE_LABELS = {
+  box: 'Cubo',
+  text: 'Texto',
+  image: 'Imagen',
+  video: 'Video',
+  lottie: 'Lottie',
+  'model-3d': 'Modelo 3D'
+};
 
 export function ElementInspector() {
   const container = createElement('div', {
     classNames: ['inspector-panel'],
-    attributes: { style: 'width: 280px; background: var(--bg-secondary); border-left: 1px solid var(--border-primary); padding: var(--space-4); overflow-y: auto;' }
+    attributes: {
+      style: 'width: 300px; background: var(--bg-secondary); border-left: 1px solid var(--border-primary); padding: var(--space-4); overflow-y: auto;'
+    }
   });
 
-  const title = createElement('h3', { content: 'Propiedades', attributes: { style: 'margin-bottom: var(--space-4); color: var(--text-primary);' } });
-  container.appendChild(title);
+  container.appendChild(createElement('h3', {
+    content: 'Propiedades',
+    attributes: { style: 'margin-bottom: var(--space-4); color: var(--text-primary);' }
+  }));
+
+  // Interruptor de Modo Preview (mismo estado que el botón de la toolbar)
+  const previewRow = createElement('label', {
+    classNames: ['inspector-checkbox', 'inspector-preview-toggle']
+  });
+  const previewToggle = createElement('input', {
+    attributes: { type: 'checkbox', 'aria-label': 'Activar Modo Preview' }
+  });
+  previewToggle.checked = Boolean(store.get('isPreviewMode'));
+  previewRow.append(
+    previewToggle,
+    createElement('span', { content: 'Modo Preview (sin target)' })
+  );
+
+  const previewHint = createElement('p', {
+    classNames: ['inspector-hint'],
+    content: 'Espacio libre con ejes XYZ: edita sin apuntar al target. Arrastra en la escena para rotar la vista.'
+  });
+  previewHint.style.display = previewToggle.checked ? '' : 'none';
+
+  previewToggle.addEventListener('change', () => {
+    editorActions.setPreviewMode(previewToggle.checked);
+  });
+
+  container.append(previewRow, previewHint);
+
+  const listContainer = createElement('div', { classNames: ['inspector-list'] });
+  container.appendChild(listContainer);
 
   const contentDiv = createElement('div', { id: 'inspector-content' });
   container.appendChild(contentDiv);
 
-  const renderControls = () => {
+  const getElements = () => store.get('editorElements') || [];
+
+  const getSelectedElement = () => {
     const selectedId = store.get('selectedElementId');
-    const elements = store.get('editorElements');
-    const element = elements.find(el => el.id === selectedId);
+    return getElements().find(el => String(el.id) === String(selectedId)) || null;
+  };
 
-    contentDiv.innerHTML = '';
+  const elementLabel = (el) => {
+    if (el.type === 'text') return el.value ? `Texto: ${el.value}` : 'Texto';
+    if (el.type === 'lottie') {
+      if (!el.src) return 'Lottie';
+      const fileName = String(el.src).split('/').pop().split('?')[0];
+      try {
+        return `Lottie: ${decodeURIComponent(fileName)}`;
+      } catch (error) {
+        return `Lottie: ${fileName}`;
+      }
+    }
+    if (el.type === 'model-3d') {
+      if (!el.src) return 'Modelo 3D';
+      const fileName = String(el.src).split('/').pop().split('?')[0];
+      try {
+        return `Modelo 3D: ${decodeURIComponent(fileName)}`;
+      } catch (error) {
+        return `Modelo 3D: ${fileName}`;
+      }
+    }
+    return TYPE_LABELS[el.type] || el.type;
+  };
 
-    if (!element) {
-      contentDiv.innerHTML = '<p style="color: var(--text-tertiary); text-align: center;">Selecciona un elemento para editar</p>';
+  const getSourceAspect = (el) => {
+    const asset = document.getElementById(`asset-${el.id}`);
+    if (asset) {
+      const width = asset.videoWidth || asset.naturalWidth;
+      const height = asset.videoHeight || asset.naturalHeight;
+      if (width && height) return width / height;
+    }
+    const fallbackWidth = Number(el.width) || 1;
+    const fallbackHeight = Number(el.height) || 1;
+    return fallbackWidth / fallbackHeight;
+  };
+
+  // Miniatura del elemento para la lista (imagen, primer frame o color)
+  const createThumb = (el) => {
+    if (el.type === 'image') {
+      const img = createElement('img', {
+        classNames: ['inspector-thumb'],
+        attributes: { src: el.src || '', alt: '', loading: 'lazy' }
+      });
+      img.addEventListener('error', () => { img.style.visibility = 'hidden'; });
+      return img;
+    }
+
+    if (el.type === 'video') {
+      const video = createElement('video', {
+        classNames: ['inspector-thumb'],
+        attributes: {
+          src: el.src || '',
+          muted: '',
+          playsinline: '',
+          preload: 'metadata'
+        }
+      });
+      video.muted = true;
+      video.addEventListener('loadedmetadata', () => {
+        try { video.currentTime = 0.1; } catch (error) { /* noop */ }
+      });
+      return video;
+    }
+
+    if (el.type === 'lottie') {
+      return createElement('span', {
+        classNames: ['inspector-thumb', 'inspector-thumb--lottie'],
+        content: '◆',
+        attributes: { title: 'Animación Lottie' }
+      });
+    }
+
+    if (el.type === 'model-3d') {
+      return createElement('span', {
+        classNames: ['inspector-thumb', 'inspector-thumb--model'],
+        content: '3D',
+        attributes: { title: 'Modelo 3D (.glb/.gltf)' }
+      });
+    }
+
+    if (el.type === 'box') {
+      return createElement('span', {
+        classNames: ['inspector-thumb', 'inspector-thumb--box'],
+        attributes: { style: `background: ${el.color || '#FF0000'}` }
+      });
+    }
+
+    return createElement('span', {
+      classNames: ['inspector-thumb', 'inspector-thumb--text'],
+      content: 'T'
+    });
+  };
+
+  let lastListSignature = null;
+  let syncTransformInputs = null;
+
+  const renderList = () => {
+    const elements = getElements();
+    const selectedId = store.get('selectedElementId');
+
+    // Evita reconstruir la lista (y recargar miniaturas) si nada visible cambió
+    const signature = JSON.stringify(elements.map(el => [
+      String(el.id),
+      el.type,
+      el.value || '',
+      el.src || '',
+      el.color || '',
+      String(el.id) === String(selectedId)
+    ]));
+    if (signature === lastListSignature) return;
+    lastListSignature = signature;
+
+    listContainer.innerHTML = '';
+
+    listContainer.appendChild(createElement('div', {
+      classNames: ['inspector-list__label'],
+      content: `Elementos (${elements.length})`
+    }));
+
+    if (!elements.length) {
+      listContainer.appendChild(createElement('p', {
+        classNames: ['inspector-list__empty'],
+        content: 'La escena está vacía.'
+      }));
       return;
     }
 
-    const createInput = (label, value, onChange) => {
-      const wrapper = createElement('div', { attributes: { style: 'margin-bottom: var(--space-3);' } });
-      wrapper.appendChild(createElement('label', { content: label, attributes: { style: 'display: block; font-size: 0.875rem; color: var(--text-secondary); margin-bottom: 0.25rem;' } }));
-      const input = createElement('input', {
-        attributes: { type: 'number', step: '0.1', value: value, style: 'width: 100%; padding: 0.5rem; background: var(--bg-primary); border: 1px solid var(--border-primary); color: var(--text-primary); border-radius: var(--radius-md);' }
+    elements.forEach(el => {
+      const row = createElement('div', { classNames: ['inspector-item-row'] });
+
+      const item = createElement('button', {
+        classNames: ['inspector-item', String(el.id) === String(selectedId) ? 'is-active' : ''],
+        attributes: { type: 'button' }
       });
-      input.addEventListener('input', (e) => onChange(parseFloat(e.target.value)));
-      wrapper.appendChild(input);
-      return wrapper;
-    };
 
-    // Posición
-    contentDiv.appendChild(createInput('Posición X', element.position.x, (val) => editorActions.updateElement(element.id, { position: { ...element.position, x: val } })));
-    contentDiv.appendChild(createInput('Posición Y', element.position.y, (val) => editorActions.updateElement(element.id, { position: { ...element.position, y: val } })));
-    contentDiv.appendChild(createInput('Posición Z', element.position.z, (val) => editorActions.updateElement(element.id, { position: { ...element.position, z: val } })));
+      item.appendChild(createThumb(el));
+      item.appendChild(createElement('span', {
+        classNames: ['inspector-item__label'],
+        content: elementLabel(el)
+      }));
+      item.appendChild(createElement('span', {
+        classNames: ['inspector-item__type'],
+        content: TYPE_LABELS[el.type] || el.type
+      }));
 
-    // Escala
-    contentDiv.appendChild(createInput('Escala', element.scale.x, (val) => editorActions.updateElement(element.id, { scale: { x: val, y: val, z: val } })));
+      item.addEventListener('click', () => editorActions.selectElement(el.id));
 
-    // URL para Imagen/Video
-    if (element.type === 'image' || element.type === 'video') {
-      const urlWrapper = createElement('div', { attributes: { style: 'margin-bottom: var(--space-3);' } });
-      urlWrapper.appendChild(createElement('label', { content: 'URL del Recurso', attributes: { style: 'display: block; font-size: 0.875rem; color: var(--text-secondary); margin-bottom: 0.25rem;' } }));
-      const urlInput = createElement('input', {
-        attributes: { type: 'text', value: element.src || '', placeholder: 'https://...', style: 'width: 100%; padding: 0.5rem; background: var(--bg-primary); border: 1px solid var(--border-primary); color: var(--text-primary); border-radius: var(--radius-md);' }
+      // Botón de borrado siempre visible en la propia fila
+      const removeBtn = createElement('button', {
+        classNames: ['inspector-item__delete'],
+        attributes: {
+          type: 'button',
+          title: 'Eliminar elemento',
+          'aria-label': `Eliminar ${elementLabel(el)}`
+        },
+        content: '×'
       });
-      urlInput.addEventListener('input', (e) => editorActions.updateElement(element.id, { src: e.target.value }));
-      urlWrapper.appendChild(urlInput);
-      contentDiv.appendChild(urlWrapper);
-    }
+      removeBtn.addEventListener('click', (event) => {
+        event.stopPropagation();
+        editorActions.deleteElement(el.id);
+      });
 
-    // Botón Eliminar
-    const deleteBtn = createElement('button', {
-      content: 'Eliminar Elemento',
-      classNames: ['btn', 'btn--outline', 'btn--sm'],
-      attributes: { style: 'width: 100%; margin-top: var(--space-4); color: var(--color-error); border-color: var(--color-error);' },
-      events: { click: () => editorActions.deleteElement(element.id) }
+      row.append(item, removeBtn);
+      listContainer.appendChild(row);
     });
-    contentDiv.appendChild(deleteBtn);
   };
 
-  store.subscribe('selectedElementId', renderControls);
-  store.subscribe('editorElements', renderControls);
-  
+  const renderControls = () => {
+    renderList();
+    contentDiv.innerHTML = '';
+    syncTransformInputs = null;
+
+    const element = getSelectedElement();
+
+    if (!element) {
+      contentDiv.appendChild(createElement('p', {
+        content: 'Selecciona un elemento de la lista o toca un objeto en la escena para editarlo.',
+        attributes: {
+          style: 'color: var(--text-tertiary); text-align: center; font-size: var(--font-size-sm); line-height: 1.5;'
+        }
+      }));
+      return;
+    }
+
+    // Leer siempre la versión más reciente del store para no pisar cambios
+    const getElement = () => getElements().find(el => String(el.id) === String(element.id)) || element;
+
+    const createSection = (title) => {
+      const section = createElement('div', { classNames: ['inspector-section'] });
+      section.appendChild(createElement('div', {
+        classNames: ['inspector-section__title'],
+        content: title
+      }));
+      return section;
+    };
+
+    const createNumberField = (label, value, onCommit, options = {}) => {
+      const wrapper = createElement('div', { classNames: ['inspector-field'] });
+      wrapper.appendChild(createElement('label', { content: label }));
+
+      const input = createElement('input', {
+        attributes: {
+          type: 'number',
+          step: options.step ?? '0.1',
+          value: Number.isFinite(Number(value)) ? Number(value) : 0
+        }
+      });
+
+      if (options.min !== undefined) input.setAttribute('min', options.min);
+      if (options.max !== undefined) input.setAttribute('max', options.max);
+
+      // 'change' en lugar de 'input' para no re-renderizar mientras se escribe
+      input.addEventListener('change', () => {
+        const parsed = parseFloat(input.value);
+        if (Number.isFinite(parsed)) onCommit(parsed);
+      });
+
+      wrapper.appendChild(input);
+      return { wrapper, input };
+    };
+
+    const vecInputs = {};
+
+    const addVec3Section = (title, field) => {
+      const section = createSection(title);
+      const row = createElement('div', { classNames: ['inspector-row'] });
+
+      ['x', 'y', 'z'].forEach(axis => {
+        const current = getElement();
+        const vec = current[field] || { x: 0, y: 0, z: 0 };
+
+        const { wrapper, input } = createNumberField(axis.toUpperCase(), vec[axis] ?? 0, (value) => {
+          const now = getElement();
+          const currentVec = now[field] || { x: 0, y: 0, z: 0 };
+          editorActions.updateElement(now.id, {
+            [field]: { ...currentVec, [axis]: value }
+          });
+        });
+
+        vecInputs[`${field}.${axis}`] = input;
+        row.appendChild(wrapper);
+      });
+
+      section.appendChild(row);
+      contentDiv.appendChild(section);
+    };
+
+    addVec3Section('Posición', 'position');
+    addVec3Section('Rotación', 'rotation');
+    addVec3Section('Escala', 'scale');
+
+    // Refleja en los inputs los cambios hechos con el gizmo 3D sin reconstruir
+    // el inspector (no se pisa el campo mientras el usuario escribe).
+    syncTransformInputs = () => {
+      const current = getSelectedElement();
+      if (!current) return;
+
+      Object.entries(vecInputs).forEach(([key, input]) => {
+        if (document.activeElement === input) return;
+
+        const [field, axis] = key.split('.');
+        const vec = current[field];
+        const raw = vec ? Number(vec[axis]) : 0;
+        const value = Number.isFinite(raw) ? Math.round(raw * 1000) / 1000 : 0;
+        const shown = parseFloat(input.value);
+
+        if (!Number.isFinite(shown) || Math.abs(shown - value) > 1e-9) {
+          input.value = String(value);
+        }
+      });
+    };
+
+    if (element.type === 'image' || element.type === 'video') {
+      const section = createSection('Tamaño y recorte');
+      let lockAspect = element.lockAspect !== false;
+      let widthField;
+      let heightField;
+
+      const commitSize = (field, value) => {
+        if (!(value > 0)) return;
+
+        const now = getElement();
+        const currentAspect = getSourceAspect(now);
+        const next = { [field]: value };
+
+        if (lockAspect && currentAspect > 0) {
+          if (field === 'width') next.height = value / currentAspect;
+          else next.width = value * currentAspect;
+        }
+
+        editorActions.updateElement(now.id, next);
+
+        if (widthField) {
+          widthField.input.value = Number(next.width ?? now.width ?? 0).toFixed(2);
+        }
+        if (heightField) {
+          heightField.input.value = Number(next.height ?? now.height ?? 0).toFixed(2);
+        }
+      };
+
+      const sizeRow = createElement('div', { classNames: ['inspector-row', 'inspector-row--2'] });
+      widthField = createNumberField('Ancho', element.width ?? 1.6, (v) => commitSize('width', v), { step: '0.05', min: 0.01 });
+      heightField = createNumberField('Alto', element.height ?? 0.9, (v) => commitSize('height', v), { step: '0.05', min: 0.01 });
+      sizeRow.append(widthField.wrapper, heightField.wrapper);
+      section.appendChild(sizeRow);
+
+      const lockRow = createElement('label', { classNames: ['inspector-checkbox'] });
+      const lockInput = createElement('input', { attributes: { type: 'checkbox' } });
+      lockInput.checked = lockAspect;
+      lockInput.addEventListener('change', () => {
+        lockAspect = lockInput.checked;
+        editorActions.updateElement(element.id, { lockAspect });
+      });
+      lockRow.append(lockInput, createElement('span', { content: 'Mantener proporción original' }));
+      section.appendChild(lockRow);
+
+      section.appendChild(Button({
+        variant: 'outline',
+        size: 'sm',
+        label: 'Tamaño original',
+        className: 'inspector-button',
+        onClick: () => {
+          const now = getElement();
+          const currentAspect = getSourceAspect(now);
+          const width = Number(now.width) || 1.6;
+          const height = width / currentAspect;
+
+          editorActions.updateElement(now.id, { width, height, lockAspect: true });
+
+          if (widthField) widthField.input.value = width.toFixed(2);
+          if (heightField) heightField.input.value = height.toFixed(2);
+          lockInput.checked = true;
+          lockAspect = true;
+        }
+      }));
+
+      const fitField = createElement('div', { classNames: ['inspector-field'] });
+      fitField.appendChild(createElement('label', { content: 'Modo de ajuste' }));
+
+      const fitSelect = createElement('select');
+      [
+        ['stretch', 'Estirar a la geometría'],
+        ['cover', 'Recortar (cover)']
+      ].forEach(([value, label]) => {
+        fitSelect.appendChild(createElement('option', {
+          attributes: { value },
+          content: label
+        }));
+      });
+      fitSelect.value = element.fitMode || 'stretch';
+      fitSelect.addEventListener('change', () => {
+        editorActions.updateElement(element.id, { fitMode: fitSelect.value });
+      });
+      fitField.appendChild(fitSelect);
+      section.appendChild(fitField);
+
+      const cropField = createElement('div', { classNames: ['inspector-field'] });
+      const cropLabel = createElement('label', {
+        content: `Zoom de recorte: ${(Number(element.cropZoom) || 1).toFixed(2)}x`
+      });
+      const cropRange = createElement('input', {
+        attributes: {
+          type: 'range',
+          min: '1',
+          max: '3',
+          step: '0.05',
+          value: Number(element.cropZoom) || 1
+        }
+      });
+      cropRange.addEventListener('input', () => {
+        const zoom = parseFloat(cropRange.value) || 1;
+        cropLabel.textContent = `Zoom de recorte: ${zoom.toFixed(2)}x`;
+        editorActions.updateElement(element.id, { cropZoom: zoom });
+      });
+      cropField.append(cropLabel, cropRange);
+      section.appendChild(cropField);
+
+      contentDiv.appendChild(section);
+
+      const resourceSection = createSection('Recurso');
+
+      // Vista previa del recurso actual
+      const previewWrap = createElement('div', { classNames: ['inspector-preview-wrap'] });
+      const preview = element.type === 'video'
+        ? createElement('video', {
+          classNames: ['inspector-preview'],
+          attributes: {
+            src: element.src || '',
+            muted: '',
+            playsinline: '',
+            preload: 'metadata',
+            controls: ''
+          }
+        })
+        : createElement('img', {
+          classNames: ['inspector-preview'],
+          attributes: { src: element.src || '', alt: '' }
+        });
+
+      if (element.type === 'video') {
+        preview.muted = true;
+      } else {
+        preview.addEventListener('error', () => previewWrap.classList.add('is-broken'));
+      }
+
+      previewWrap.appendChild(preview);
+      resourceSection.appendChild(previewWrap);
+
+      const setPreviewSrc = (url) => {
+        previewWrap.classList.remove('is-broken');
+        preview.src = url;
+        if (element.type === 'video') {
+          try { preview.load(); } catch (error) { /* noop */ }
+        }
+      };
+
+      // Ajusta el alto a la proporción real del archivo subido
+      const fitHeightToUploadedMedia = (url) => {
+        if (!lockAspect) return;
+
+        const probe = document.createElement(element.type === 'video' ? 'video' : 'img');
+
+        const apply = () => {
+          const sourceWidth = probe.videoWidth || probe.naturalWidth;
+          const sourceHeight = probe.videoHeight || probe.naturalHeight;
+          if (!sourceWidth || !sourceHeight) return;
+
+          const now = getElement();
+          const width = Number(now.width) || 1;
+          const height = width / (sourceWidth / sourceHeight);
+
+          editorActions.updateElement(now.id, { height });
+
+          if (heightField) heightField.input.value = height.toFixed(2);
+        };
+
+        if (element.type === 'video') {
+          probe.addEventListener('loadedmetadata', apply, { once: true });
+        } else {
+          probe.addEventListener('load', apply, { once: true });
+        }
+
+        probe.src = url;
+      };
+
+      // Subir imagen o video desde el dispositivo
+      const fileInput = createElement('input', {
+        classNames: ['inspector-file'],
+        attributes: {
+          type: 'file',
+          accept: element.type === 'video' ? 'video/*' : 'image/*'
+        }
+      });
+
+      const uploadStatus = createElement('p', { classNames: ['inspector-hint'] });
+
+      const uploadBtn = Button({
+        variant: 'primary',
+        size: 'sm',
+        label: element.type === 'video' ? 'Seleccionar video' : 'Seleccionar imagen',
+        className: 'inspector-button',
+        onClick: () => fileInput.click()
+      });
+
+      fileInput.addEventListener('change', async () => {
+        const file = fileInput.files && fileInput.files[0];
+        if (!file) return;
+
+        const projectId = store.get('currentProjectId') || getProjectIdFromUrl();
+        if (!projectId) {
+          window.alert('Abre un proyecto desde el Dashboard para poder subir archivos.');
+          fileInput.value = '';
+          return;
+        }
+
+        const originalLabel = uploadBtn.textContent;
+        uploadBtn.disabled = true;
+        uploadBtn.textContent = 'Subiendo...';
+        uploadStatus.textContent = `Subiendo ${file.name}...`;
+
+        try {
+          const url = await uploadAssetFile(file, projectId);
+          editorActions.updateElement(element.id, { src: url });
+          setPreviewSrc(url);
+          fitHeightToUploadedMedia(url);
+          urlInput.value = url;
+          uploadStatus.textContent = 'Archivo subido y aplicado a la escena.';
+        } catch (error) {
+          console.error('Error subiendo el archivo:', error);
+          const detail = error && error.message ? ` (${error.message})` : '';
+          uploadStatus.textContent = `No se pudo subir el archivo${detail}. Revisa Supabase → Storage.`;
+          window.alert(
+            `No se pudo subir el archivo${detail}.\n\n` +
+            'Comprueba en Supabase → Storage que exista el bucket "ar-assets" ' +
+            '(o "ar-targets") y sus políticas. Ejecuta supabase/add_asset_bucket.sql si falta.'
+          );
+        } finally {
+          uploadBtn.disabled = false;
+          uploadBtn.textContent = originalLabel;
+          fileInput.value = '';
+        }
+      });
+
+      resourceSection.appendChild(uploadBtn);
+      resourceSection.appendChild(fileInput);
+      resourceSection.appendChild(uploadStatus);
+
+      const urlField = createElement('div', { classNames: ['inspector-field'] });
+      urlField.appendChild(createElement('label', { content: 'URL del recurso' }));
+
+      const urlInput = createElement('input', {
+        attributes: {
+          type: 'text',
+          value: element.src || '',
+          placeholder: 'https://...'
+        }
+      });
+      urlInput.addEventListener('change', () => {
+        const url = urlInput.value.trim();
+        editorActions.updateElement(element.id, { src: url });
+        setPreviewSrc(url);
+      });
+
+      urlField.appendChild(urlInput);
+      resourceSection.appendChild(urlField);
+      contentDiv.appendChild(resourceSection);
+    }
+
+    if (element.type === 'lottie') {
+      const sizeSection = createSection('Tamaño');
+      const sizeRow = createElement('div', { classNames: ['inspector-row', 'inspector-row--2'] });
+      const lottieWidthField = createNumberField('Ancho', element.width ?? 1, (value) => {
+        if (!(value > 0)) return;
+        const now = getElement();
+        editorActions.updateElement(now.id, { width: value });
+      }, { step: '0.05', min: 0.01 });
+      const lottieHeightField = createNumberField('Alto', element.height ?? 1, (value) => {
+        if (!(value > 0)) return;
+        const now = getElement();
+        editorActions.updateElement(now.id, { height: value });
+      }, { step: '0.05', min: 0.01 });
+      sizeRow.append(lottieWidthField.wrapper, lottieHeightField.wrapper);
+      sizeSection.appendChild(sizeRow);
+      contentDiv.appendChild(sizeSection);
+
+      const resourceSection = createSection('Recurso Lottie');
+      resourceSection.appendChild(createElement('p', {
+        classNames: ['inspector-hint'],
+        content: 'Sube un archivo Lottie (.json) a Supabase Storage (bucket ar-assets) o indica una URL. La animación vectorial se reproduce en un plano 2D en Modo Preview y en el Player.'
+      }));
+
+      const fileInput = createElement('input', {
+        classNames: ['inspector-file'],
+        attributes: {
+          type: 'file',
+          accept: '.json,application/json'
+        }
+      });
+
+      const uploadStatus = createElement('p', { classNames: ['inspector-hint'] });
+
+      const uploadBtn = Button({
+        variant: 'primary',
+        size: 'sm',
+        label: 'Seleccionar Lottie (.json)',
+        className: 'inspector-button',
+        onClick: () => fileInput.click()
+      });
+
+      const urlField = createElement('div', { classNames: ['inspector-field'] });
+      urlField.appendChild(createElement('label', { content: 'URL del Lottie (.json)' }));
+      const urlInput = createElement('input', {
+        attributes: {
+          type: 'text',
+          value: element.src || '',
+          placeholder: 'https://.../animacion.json'
+        }
+      });
+      urlInput.addEventListener('change', () => {
+        const url = urlInput.value.trim();
+        const now = getElement();
+        editorActions.updateElement(now.id, { src: url });
+      });
+      urlField.appendChild(urlInput);
+
+      fileInput.addEventListener('change', async () => {
+        const file = fileInput.files && fileInput.files[0];
+        if (!file) return;
+
+        if (!file.name.toLowerCase().endsWith('.json')) {
+          uploadStatus.textContent = 'El archivo debe ser una animación Lottie con extensión .json.';
+          fileInput.value = '';
+          return;
+        }
+
+        // Validación básica del JSON Lottie antes de subirlo
+        try {
+          const parsed = JSON.parse(await file.text());
+          if (!parsed || !Array.isArray(parsed.layers)) {
+            throw new Error('Falta la lista "layers"');
+          }
+        } catch (error) {
+          uploadStatus.textContent = 'El archivo .json no parece una animación Lottie válida.';
+          fileInput.value = '';
+          return;
+        }
+
+        const projectId = store.get('currentProjectId') || getProjectIdFromUrl();
+        if (!projectId) {
+          window.alert('Abre un proyecto desde el Dashboard para poder subir archivos.');
+          fileInput.value = '';
+          return;
+        }
+
+        const originalLabel = uploadBtn.textContent;
+        uploadBtn.disabled = true;
+        uploadBtn.textContent = 'Subiendo...';
+        uploadStatus.textContent = `Subiendo ${file.name}...`;
+
+        try {
+          const url = await uploadAssetFile(file, projectId);
+          const now = getElement();
+          editorActions.updateElement(now.id, { src: url });
+          urlInput.value = url;
+          uploadStatus.textContent = 'Archivo Lottie subido y aplicado a la escena.';
+        } catch (error) {
+          console.error('Error subiendo el archivo Lottie:', error);
+          const detail = error && error.message ? ` (${error.message})` : '';
+          uploadStatus.textContent = `No se pudo subir el archivo Lottie${detail}. Revisa Supabase → Storage.`;
+          window.alert(
+            `No se pudo subir el archivo Lottie${detail}.\n\n` +
+            'Comprueba en Supabase → Storage que exista el bucket "ar-assets" ' +
+            '(o "ar-targets") y sus políticas. Ejecuta supabase/add_asset_bucket.sql si falta.'
+          );
+        } finally {
+          uploadBtn.disabled = false;
+          uploadBtn.textContent = originalLabel;
+          fileInput.value = '';
+        }
+      });
+
+      resourceSection.appendChild(uploadBtn);
+      resourceSection.appendChild(fileInput);
+      resourceSection.appendChild(uploadStatus);
+      resourceSection.appendChild(urlField);
+      contentDiv.appendChild(resourceSection);
+    }
+
+    if (element.type === 'model-3d') {
+      const resourceSection = createSection('Recurso 3D');
+      resourceSection.appendChild(createElement('p', {
+        classNames: ['inspector-hint'],
+        content: 'Sube un modelo .glb (recomendado) o .gltf a Supabase Storage (bucket ar-assets) o indica una URL. Se renderiza con <a-gltf-model> de A-Frame y reproduce sus animaciones embebidas en Modo Preview y en el Player.'
+      }));
+
+      const fileInput = createElement('input', {
+        classNames: ['inspector-file', 'inspector-model-file'],
+        attributes: {
+          type: 'file',
+          accept: '.glb,.gltf,model/gltf-binary,model/gltf+json'
+        }
+      });
+
+      const uploadStatus = createElement('p', { classNames: ['inspector-hint', 'inspector-model-status'] });
+
+      const uploadBtn = Button({
+        variant: 'primary',
+        size: 'sm',
+        label: 'Seleccionar modelo (.glb / .gltf)',
+        className: 'inspector-button',
+        onClick: () => fileInput.click()
+      });
+
+      const urlField = createElement('div', { classNames: ['inspector-field'] });
+      urlField.appendChild(createElement('label', { content: 'URL del modelo (.glb / .gltf)' }));
+      const urlInput = createElement('input', {
+        attributes: {
+          type: 'text',
+          value: element.src || '',
+          placeholder: 'https://.../modelo.glb'
+        }
+      });
+      urlInput.addEventListener('change', () => {
+        const url = urlInput.value.trim();
+        const now = getElement();
+        editorActions.updateElement(now.id, { src: url });
+      });
+      urlField.appendChild(urlInput);
+
+      // Comprobaciones básicas antes de subir: evita archivos que A-Frame no
+      // podrá cargar (GLB sin cabecera, .gltf con recursos externos, etc.).
+      const validateModelFile = async (file) => {
+        const lowerName = String(file.name || '').toLowerCase();
+        const isGlb = lowerName.endsWith('.glb');
+        const isGltf = lowerName.endsWith('.gltf');
+        if (!isGlb && !isGltf) {
+          return 'El archivo debe ser un modelo 3D con extensión .glb o .gltf.';
+        }
+        if (!file.size) return 'El archivo está vacío.';
+
+        if (isGlb) {
+          try {
+            const header = new Uint8Array(await file.slice(0, 4).arrayBuffer());
+            const magic = String.fromCharCode.apply(null, Array.from(header));
+            if (magic !== 'glTF') {
+              return 'El archivo .glb no es un GLB válido (falta la cabecera glTF).';
+            }
+          } catch (error) {
+            return 'No se pudo leer el archivo .glb.';
+          }
+          return '';
+        }
+
+        try {
+          const json = JSON.parse(await file.text());
+          if (!json || typeof json !== 'object' || !json.asset || !json.asset.version) {
+            return 'El archivo .gltf no parece un glTF válido (falta "asset.version").';
+          }
+          const references = [
+            ...(Array.isArray(json.buffers) ? json.buffers : []),
+            ...(Array.isArray(json.images) ? json.images : [])
+          ]
+            .map(item => (item && typeof item.uri === 'string' ? item.uri : ''))
+            .filter(Boolean);
+          const hasRelativeUris = references.some(uri => (
+            !uri.startsWith('data:') && !/^https?:\/\//i.test(uri)
+          ));
+          if (hasRelativeUris) {
+            return 'Este .gltf referencia archivos externos (.bin o texturas). Exporta un .glb o un .gltf con recursos embebidos (data:).';
+          }
+        } catch (error) {
+          return 'El archivo .gltf no es un JSON válido.';
+        }
+        return '';
+      };
+
+      fileInput.addEventListener('change', async () => {
+        const file = fileInput.files && fileInput.files[0];
+        if (!file) return;
+
+        uploadStatus.textContent = 'Comprobando archivo...';
+        const validationError = await validateModelFile(file);
+        if (validationError) {
+          uploadStatus.textContent = validationError;
+          fileInput.value = '';
+          return;
+        }
+
+        const projectId = store.get('currentProjectId') || getProjectIdFromUrl();
+        if (!projectId) {
+          uploadStatus.textContent = 'Abre un proyecto desde el Dashboard para poder subir archivos.';
+          fileInput.value = '';
+          return;
+        }
+
+        const originalLabel = uploadBtn.textContent;
+        uploadBtn.disabled = true;
+        uploadBtn.textContent = 'Subiendo...';
+        uploadStatus.textContent = `Subiendo ${file.name}...`;
+
+        try {
+          const url = await uploadAssetFile(file, projectId);
+          const now = getElement();
+          editorActions.updateElement(now.id, { src: url });
+          urlInput.value = url;
+          uploadStatus.textContent = 'Modelo 3D subido y aplicado a la escena.';
+        } catch (error) {
+          console.error('Error subiendo el modelo 3D:', error);
+          const detail = error && error.message ? ` (${error.message})` : '';
+          uploadStatus.textContent = `No se pudo subir el modelo 3D${detail}. Revisa Supabase → Storage.`;
+          window.alert(
+            `No se pudo subir el modelo 3D${detail}.\n\n` +
+            'Comprueba en Supabase → Storage que exista el bucket "ar-assets" ' +
+            '(o "ar-targets") y sus políticas. Ejecuta supabase/add_asset_bucket.sql si falta.'
+          );
+        } finally {
+          uploadBtn.disabled = false;
+          uploadBtn.textContent = originalLabel;
+          fileInput.value = '';
+        }
+      });
+
+      resourceSection.appendChild(uploadBtn);
+      resourceSection.appendChild(fileInput);
+      resourceSection.appendChild(uploadStatus);
+      resourceSection.appendChild(urlField);
+
+      const animRow = createElement('label', { classNames: ['inspector-checkbox'] });
+      const animInput = createElement('input', {
+        attributes: { type: 'checkbox', 'aria-label': 'Reproducir animaciones embebidas del modelo' }
+      });
+      animInput.checked = element.playAnimations !== false;
+      animInput.addEventListener('change', () => {
+        const now = getElement();
+        editorActions.updateElement(now.id, { playAnimations: animInput.checked });
+      });
+      animRow.append(animInput, createElement('span', { content: 'Reproducir animaciones embebidas' }));
+      resourceSection.appendChild(animRow);
+      resourceSection.appendChild(createElement('p', {
+        classNames: ['inspector-hint'],
+        content: 'Si el GLB incluye clips de animación (esqueleto o morph targets), se reproduce el primer clip en bucle. Desmarca esta opción para mostrarlo en su pose inicial. Al cargar se ajusta su tamaño a ~1 unidad y se centra en el origen; usa los gizmos para escalarlo, moverlo o rotarlo.'
+      }));
+
+      contentDiv.appendChild(resourceSection);
+    }
+
+    if (element.type === 'text') {
+      const section = createSection('Texto');
+
+      const valueField = createElement('div', { classNames: ['inspector-field'] });
+      valueField.appendChild(createElement('label', { content: 'Contenido' }));
+      const valueInput = createElement('input', {
+        attributes: { type: 'text', value: element.value || '' }
+      });
+      valueInput.addEventListener('input', () => {
+        editorActions.updateElement(element.id, { value: valueInput.value });
+      });
+      valueField.appendChild(valueInput);
+      section.appendChild(valueField);
+
+      const colorField = createElement('div', { classNames: ['inspector-field'] });
+      colorField.appendChild(createElement('label', { content: 'Color' }));
+      const colorInput = createElement('input', {
+        attributes: { type: 'color', value: element.color || '#FFFFFF' }
+      });
+      colorInput.addEventListener('input', () => {
+        editorActions.updateElement(element.id, { color: colorInput.value });
+      });
+      colorField.appendChild(colorInput);
+      section.appendChild(colorField);
+
+      contentDiv.appendChild(section);
+    }
+
+    if (element.type === 'box') {
+      const section = createSection('Apariencia');
+
+      const colorField = createElement('div', { classNames: ['inspector-field'] });
+      colorField.appendChild(createElement('label', { content: 'Color' }));
+      const colorInput = createElement('input', {
+        attributes: { type: 'color', value: element.color || '#FF0000' }
+      });
+      colorInput.addEventListener('input', () => {
+        editorActions.updateElement(element.id, { color: colorInput.value });
+      });
+      colorField.appendChild(colorInput);
+      section.appendChild(colorField);
+
+      contentDiv.appendChild(section);
+    }
+
+    // -----------------------------------------------------------------------
+    // Efecto CSS (.anim-pulse / .anim-fade-in / .anim-slide-up)
+    // -----------------------------------------------------------------------
+    const cssSection = createSection('Efecto CSS');
+    const cssField = createElement('div', { classNames: ['inspector-field'] });
+    cssField.appendChild(createElement('label', { content: 'Animación CSS' }));
+
+    const cssSelect = createElement('select', {
+      attributes: { 'aria-label': 'Efecto CSS' }
+    });
+    CSS_EFFECT_OPTIONS.forEach(({ value, label }) => {
+      cssSelect.appendChild(createElement('option', {
+        attributes: { value },
+        content: label
+      }));
+    });
+    cssSelect.value = element.cssEffect || '';
+    cssSelect.addEventListener('change', () => {
+      const now = getElement();
+      editorActions.updateElement(now.id, { cssEffect: cssSelect.value });
+    });
+    cssField.appendChild(cssSelect);
+    cssSection.appendChild(cssField);
+    cssSection.appendChild(createElement('p', {
+      classNames: ['inspector-hint'],
+      content: 'Usa las clases de src/styles/animations.css. Se reproducen al entrar en Modo Preview y en el Player.'
+    }));
+    contentDiv.appendChild(cssSection);
+
+    // -----------------------------------------------------------------------
+    // Animación nativa A-Frame (atributo animation)
+    // -----------------------------------------------------------------------
+    const animSection = createSection('Animación');
+    animSection.appendChild(createElement('p', {
+      classNames: ['inspector-hint'],
+      content: 'Animación nativa de A-Frame (property, to, dur, loop). Se reproduce en Modo Preview y en el Player.'
+    }));
+
+    let currentAnim = normalizeAnimation(element.animation);
+    const animFieldInputs = [];
+    const animFieldContainers = [];
+
+    const animEnabled = createElement('input', {
+      attributes: { type: 'checkbox', 'aria-label': 'Activar animación' }
+    });
+    animEnabled.checked = Boolean(currentAnim);
+    const animToggleRow = createElement('label', { classNames: ['inspector-checkbox'] });
+    animToggleRow.append(animEnabled, createElement('span', { content: 'Activar animación' }));
+    animSection.appendChild(animToggleRow);
+
+    const propField = createElement('div', { classNames: ['inspector-field'] });
+    propField.appendChild(createElement('label', { content: 'Propiedad (property)' }));
+    const propSelect = createElement('select', {
+      attributes: { 'aria-label': 'Propiedad de la animación' }
+    });
+    [
+      ['position', 'Posición (position)'],
+      ['rotation', 'Rotación (rotation)'],
+      ['scale', 'Escala (scale)']
+    ].forEach(([value, label]) => {
+      propSelect.appendChild(createElement('option', {
+        attributes: { value },
+        content: label
+      }));
+    });
+    propSelect.value = currentAnim ? currentAnim.property : 'position';
+    propField.appendChild(propSelect);
+    animSection.appendChild(propField);
+
+    const toRow = createElement('div', { classNames: ['inspector-row'] });
+    const toInputs = {};
+    ['x', 'y', 'z'].forEach((axis) => {
+      const currentTo = currentAnim ? currentAnim.to : DEFAULT_ANIMATION_TO.position;
+      const field = createNumberField(`Destino (to) ${axis.toUpperCase()}`, currentTo[axis], (value) => {
+        if (!currentAnim) return;
+        currentAnim = {
+          ...currentAnim,
+          to: { ...currentAnim.to, [axis]: value }
+        };
+        const now = getElement();
+        editorActions.updateElement(now.id, {
+          animation: { ...currentAnim, to: { ...currentAnim.to } }
+        });
+      }, { step: '0.1' });
+      toInputs[axis] = field.input;
+      animFieldInputs.push(field.input);
+      toRow.appendChild(field.wrapper);
+    });
+    animSection.appendChild(toRow);
+
+    const durField = createNumberField(
+      'Duración (dur, ms)',
+      currentAnim ? currentAnim.dur : 1000,
+      (value) => {
+        if (!currentAnim) return;
+        const dur = Math.max(1, Math.round(value));
+        currentAnim = { ...currentAnim, dur };
+        durField.input.value = String(dur);
+        const now = getElement();
+        editorActions.updateElement(now.id, {
+          animation: { ...currentAnim, to: { ...currentAnim.to } }
+        });
+      },
+      { step: '50', min: 1 }
+    );
+    animFieldInputs.push(durField.input);
+    animSection.appendChild(durField.wrapper);
+
+    const loopRow = createElement('label', { classNames: ['inspector-checkbox'] });
+    const loopInput = createElement('input', {
+      attributes: { type: 'checkbox', 'aria-label': 'Repetir animación' }
+    });
+    loopInput.checked = currentAnim ? currentAnim.loop : true;
+    loopRow.append(loopInput, createElement('span', { content: 'Repetir (loop)' }));
+    animFieldInputs.push(loopInput);
+    animSection.appendChild(loopRow);
+
+    animFieldContainers.push(propField, toRow, durField.wrapper, loopRow);
+    animFieldInputs.push(propSelect);
+
+    const syncAnimInputs = () => {
+      const cfg = currentAnim;
+      const property = cfg ? cfg.property : 'position';
+      propSelect.value = property;
+      const fallbackTo = DEFAULT_ANIMATION_TO[property] || DEFAULT_ANIMATION_TO.position;
+      ['x', 'y', 'z'].forEach((axis) => {
+        toInputs[axis].value = String(cfg ? cfg.to[axis] : fallbackTo[axis]);
+      });
+      durField.input.value = String(cfg ? cfg.dur : 1000);
+      loopInput.checked = cfg ? cfg.loop : true;
+    };
+
+    const setAnimFieldsEnabled = (enabled) => {
+      animFieldInputs.forEach((input) => { input.disabled = !enabled; });
+      animFieldContainers.forEach((node) => { node.style.opacity = enabled ? '' : '0.5'; });
+      animSection.classList.toggle('is-disabled', !enabled);
+    };
+
+    const commitAnim = () => {
+      if (!currentAnim) return;
+      const now = getElement();
+      editorActions.updateElement(now.id, {
+        animation: { ...currentAnim, to: { ...currentAnim.to } }
+      });
+    };
+
+    animEnabled.addEventListener('change', () => {
+      currentAnim = animEnabled.checked
+        ? createDefaultAnimation(propSelect.value || 'position')
+        : null;
+      setAnimFieldsEnabled(Boolean(currentAnim));
+      syncAnimInputs();
+      const now = getElement();
+      // Al desactivar hay que persistir animation: null (commitAnim ignora null)
+      editorActions.updateElement(now.id, {
+        animation: currentAnim ? { ...currentAnim, to: { ...currentAnim.to } } : null
+      });
+    });
+
+    propSelect.addEventListener('change', () => {
+      if (!currentAnim) return;
+      const property = ['position', 'rotation', 'scale'].includes(propSelect.value)
+        ? propSelect.value
+        : 'position';
+      currentAnim = {
+        ...currentAnim,
+        property,
+        to: { ...DEFAULT_ANIMATION_TO[property] }
+      };
+      syncAnimInputs();
+      commitAnim();
+    });
+
+    loopInput.addEventListener('change', () => {
+      if (!currentAnim) return;
+      currentAnim = { ...currentAnim, loop: loopInput.checked };
+      commitAnim();
+    });
+
+    setAnimFieldsEnabled(Boolean(currentAnim));
+    syncAnimInputs();
+    contentDiv.appendChild(animSection);
+
+    contentDiv.appendChild(Button({
+      variant: 'ghost',
+      size: 'sm',
+      label: 'Eliminar elemento',
+      className: 'btn--danger inspector-delete',
+      onClick: () => editorActions.deleteElement(element.id)
+    }));
+  };
+
+  const unsubscribes = [
+    store.subscribe('selectedElementId', renderControls),
+    store.subscribe('editorElements', () => {
+      renderList();
+      if (syncTransformInputs) syncTransformInputs();
+    }),
+    store.subscribe('isPreviewMode', (value) => {
+      previewToggle.checked = Boolean(value);
+      previewHint.style.display = value ? '' : 'none';
+    })
+  ];
+
+  onViewCleanup(() => {
+    unsubscribes.forEach((unsubscribe) => unsubscribe());
+  });
+
   renderControls();
 
   return container;

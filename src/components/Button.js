@@ -11,7 +11,10 @@ export function Button(options = {}) {
   const classes = ['btn', 'btn--' + variant, 'btn--' + size];
   
   if (className && className.trim() !== '') {
-    classes.push(className);
+    // className puede traer varias clases separadas por espacios
+    // (p. ej. 'btn--danger inspector-delete'): classList.add no acepta
+    // tokens con espacios, así que los separamos antes de añadirlos.
+    classes.push(...className.trim().split(/\s+/));
   }
 
   return createElement('button', {

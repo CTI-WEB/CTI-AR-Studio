@@ -7,6 +7,12 @@
 @import './base/base.css';
 @import './layout/app-shell.css';
 @import './components/button.css';
+@import './components/card.css';
+@import './components/inspector.css';
+@import './components/modal.css';
+@import './components/player.css';
+@import './components/gizmo.css';
+@import './animations.css';
 /* ============================================
    AR CAMERA FIX - FORZAR VISIBILIDAD DE WEBCAM
    ============================================ */
@@ -24,7 +30,12 @@
   display: none !important; /* Ocultar botón de VR que estorba */
 }
 
-video {
+/* IMPORTANTE: aplicar SOLO al video de la cámara de MindAR dentro de las
+   vistas AR. Antes era `video { ... }` y cualquier video de la interfaz
+   (vista previa del inspector, miniaturas, etc.) se volvía absoluto a
+   pantalla completa y tapaba toda la web. */
+#ar-scene-container video,
+#player-view video {
   object-fit: cover !important;
   width: 100% !important;
   height: 100% !important;
@@ -33,4 +44,40 @@ video {
   left: 0 !important;
   z-index: 1 !important; /* Detrás de los objetos 3D */
   background: transparent !important;
+}
+
+/* ============================================
+   MODO PREVIEW (edición libre sin target físico)
+   ============================================ */
+#ar-scene-container.is-preview {
+  background: radial-gradient(circle at 50% 35%, #1c2430 0%, #0b0e13 70%);
+}
+
+/* Ocultar SOLO el video de la cámara MindAR (hijo directo del contenedor).
+   Los assets de imagen/video viven dentro de <a-assets>, no aquí. */
+#ar-scene-container.is-preview > video {
+  display: none !important;
+}
+
+/* Los overlays de MindAR se añaden a <body>, fuera del contenedor */
+body.ar-preview-mode .mindar-ui-overlay {
+  display: none !important;
+}
+
+.preview-badge {
+  position: absolute;
+  right: 1rem;
+  bottom: 1rem;
+  z-index: 11;
+  align-items: center;
+  padding: 0.35rem 0.7rem;
+  background: rgba(74, 144, 226, 0.18);
+  border: 1px solid rgba(74, 144, 226, 0.6);
+  border-radius: 999px;
+  color: #cfe3ff;
+  font-size: var(--font-size-xs);
+  font-weight: var(--font-weight-medium);
+  letter-spacing: 0.02em;
+  pointer-events: none;
+  backdrop-filter: blur(6px);
 }

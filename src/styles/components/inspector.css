@@ -1,0 +1,284 @@
+/* ============================================
+   Inspector de propiedades del Editor
+   ============================================ */
+.inspector-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  max-height: 220px;
+  margin-bottom: var(--space-4);
+  overflow-y: auto;
+}
+
+.inspector-list__label {
+  margin-bottom: var(--space-2);
+  color: var(--text-tertiary);
+  font-size: var(--font-size-xs);
+  font-weight: var(--font-weight-semibold);
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.inspector-list__empty {
+  color: var(--text-tertiary);
+  font-size: var(--font-size-sm);
+}
+
+.inspector-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  width: 100%;
+  padding: var(--space-2) var(--space-3);
+  background: var(--bg-primary);
+  border: 1px solid var(--border-primary);
+  border-radius: var(--radius-md);
+  color: var(--text-secondary);
+  font-size: var(--font-size-sm);
+  text-align: left;
+  cursor: pointer;
+}
+
+.inspector-item:hover {
+  border-color: var(--color-primary);
+  color: var(--text-primary);
+}
+
+.inspector-item.is-active {
+  border-color: var(--color-primary);
+  background: var(--bg-tertiary);
+  color: var(--text-primary);
+}
+
+.inspector-item__type {
+  flex-shrink: 0;
+  color: var(--text-tertiary);
+  font-size: var(--font-size-xs);
+}
+
+.inspector-item-row {
+  display: flex;
+  align-items: stretch;
+  gap: var(--space-1);
+}
+
+.inspector-item-row .inspector-item {
+  flex: 1;
+  min-width: 0;
+}
+
+.inspector-item__label {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.inspector-item__delete {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
+  width: 34px;
+  background: transparent;
+  border: 1px solid var(--border-primary);
+  border-radius: var(--radius-md);
+  color: var(--text-tertiary);
+  font-size: 18px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.inspector-item__delete:hover {
+  color: var(--color-error);
+  border-color: var(--color-error);
+  background: rgba(214, 69, 69, 0.08);
+}
+
+.inspector-thumb {
+  flex-shrink: 0;
+  width: 28px;
+  height: 28px;
+  object-fit: cover;
+  background: var(--bg-tertiary);
+  border: 1px solid var(--border-primary);
+  border-radius: var(--radius-sm);
+}
+
+.inspector-thumb--box {
+  display: block;
+}
+
+.inspector-thumb--text {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--text-primary);
+  font-size: var(--font-size-sm);
+  font-weight: var(--font-weight-semibold);
+}
+
+.inspector-thumb--lottie,
+.inspector-thumb--model {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--color-primary);
+  font-size: var(--font-size-sm);
+  font-weight: var(--font-weight-semibold);
+}
+
+.inspector-thumb--model {
+  font-size: 0.625rem;
+  letter-spacing: -0.02em;
+}
+
+.inspector-section {
+  margin-top: var(--space-4);
+  padding-top: var(--space-4);
+  border-top: 1px solid var(--border-primary);
+}
+
+.inspector-section__title {
+  margin-bottom: var(--space-3);
+  color: var(--text-tertiary);
+  font-size: var(--font-size-xs);
+  font-weight: var(--font-weight-semibold);
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.inspector-row {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--space-2);
+}
+
+.inspector-row--2 {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.inspector-field {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  margin-bottom: var(--space-2);
+}
+
+.inspector-field label {
+  color: var(--text-secondary);
+  font-size: var(--font-size-xs);
+}
+
+.inspector-field input,
+.inspector-field select {
+  width: 100%;
+  padding: var(--space-2);
+  background: var(--bg-primary);
+  border: 1px solid var(--border-primary);
+  border-radius: var(--radius-md);
+  color: var(--text-primary);
+  font-size: var(--font-size-sm);
+}
+
+.inspector-field input[type="range"] {
+  padding: 0;
+  accent-color: var(--color-primary);
+}
+
+.inspector-checkbox {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  margin: var(--space-2) 0;
+  color: var(--text-secondary);
+  font-size: var(--font-size-sm);
+  cursor: pointer;
+}
+
+.inspector-checkbox input {
+  width: auto;
+}
+
+.inspector-button {
+  width: 100%;
+  margin-bottom: var(--space-3);
+}
+
+.inspector-delete {
+  width: 100%;
+  margin-top: var(--space-5);
+}
+
+.inspector-preview-wrap {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  margin-bottom: var(--space-2);
+  overflow: hidden;
+  background: var(--bg-primary);
+  border: 1px solid var(--border-primary);
+  border-radius: var(--radius-md);
+}
+
+.inspector-preview {
+  display: block;
+  position: static !important;
+  inset: auto !important;
+  z-index: auto !important;
+  max-width: 100%;
+  max-height: 100%;
+  object-fit: contain;
+}
+
+.inspector-thumb {
+  position: static !important;
+  inset: auto !important;
+  z-index: auto !important;
+  object-fit: cover;
+}
+
+.inspector-preview-wrap.is-broken::after {
+  content: 'Sin vista previa';
+  color: var(--text-tertiary);
+  font-size: var(--font-size-xs);
+}
+
+.inspector-preview-wrap.is-broken .inspector-preview {
+  display: none;
+}
+
+.inspector-file {
+  display: none;
+}
+
+.inspector-hint {
+  margin: var(--space-2) 0;
+  color: var(--text-tertiary);
+  font-size: var(--font-size-xs);
+  line-height: 1.4;
+  word-break: break-word;
+}
+
+/* Interruptor de Modo Preview en el inspector */
+.inspector-preview-toggle {
+  margin: 0 0 var(--space-1);
+  padding: var(--space-2) var(--space-3);
+  background: var(--bg-primary);
+  border: 1px solid var(--border-primary);
+  border-radius: var(--radius-md);
+  user-select: none;
+}
+
+.inspector-preview-toggle:hover {
+  border-color: var(--color-primary);
+}
+
+.inspector-preview-toggle input {
+  accent-color: var(--color-primary);
+}

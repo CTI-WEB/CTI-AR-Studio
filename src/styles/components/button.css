@@ -8,3 +8,8 @@
 .btn--primary:hover:not(:disabled) { background: var(--color-primary-hover); }
 .btn--outline { background: transparent; border-color: var(--border-primary); color: var(--text-primary); }
 .btn--outline:hover:not(:disabled) { background: var(--bg-tertiary); border-color: var(--color-primary); color: var(--color-primary); }
+.btn--ghost { background: transparent; color: var(--text-secondary); }
+.btn--ghost:hover:not(:disabled) { background: var(--bg-tertiary); color: var(--text-primary); }
+.btn--danger { color: var(--color-error); border-color: var(--color-error); }
+.btn--danger:hover:not(:disabled) { background: rgba(214, 69, 69, 0.08); color: var(--color-error-hover); border-color: var(--color-error-hover); }
+.btn--sm { padding: var(--space-2) var(--space-3); font-size: var(--font-size-xs); }

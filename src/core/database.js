@@ -1,0 +1,234 @@
+import { createClient } from '@supabase/supabase-js';
+
+const supabaseUrl = import.meta.env.VITE_SUPABASE_URL;
+const supabaseAnonKey = import.meta.env.VITE_SUPABASE_ANON_KEY;
+
+/**
+ * Solo se crea el cliente si ambas variables están definidas.
+ * Esto evita que createClient lance una excepción al arrancar con el .env vacío.
+ */
+export const isSupabaseConfigured = Boolean(supabaseUrl && supabaseAnonKey);
+
+export const supabase = isSupabaseConfigured
+  ? createClient(supabaseUrl, supabaseAnonKey)
+  : null;
+
+const TABLES = { projects: 'projects' };
+const TARGET_BUCKET = 'ar-targets';
+const ASSET_BUCKET = 'ar-assets';
+
+const MIME_BY_EXTENSION = {
+  png: 'image/png',
+  jpg: 'image/jpeg',
+  jpeg: 'image/jpeg',
+  gif: 'image/gif',
+  webp: 'image/webp',
+  avif: 'image/avif',
+  svg: 'image/svg+xml',
+  mp4: 'video/mp4',
+  webm: 'video/webm',
+  mov: 'video/quicktime',
+  m4v: 'video/x-m4v',
+  ogv: 'video/ogg',
+  json: 'application/json',
+  glb: 'model/gltf-binary',
+  gltf: 'model/gltf+json',
+  mind: 'application/octet-stream'
+};
+
+function resolveContentType(file) {
+  if (file.type) return file.type;
+
+  const extension = file.name.toLowerCase().split('.').pop();
+  return MIME_BY_EXTENSION[extension] || 'application/octet-stream';
+}
+
+function isBucketMissingError(error) {
+  const code = String(error && error.code || '').toLowerCase();
+  const message = String(error && (error.message || error.error) || '').toLowerCase();
+
+  return code === 'nosuchbucket'
+    || message.includes('bucket not found')
+    || message.includes('nosuchbucket');
+}
+
+async function uploadToStorage(bucket, file, projectId) {
+  const client = getClient();
+  const safeName = file.name.replace(/[^a-zA-Z0-9._-]/g, '_');
+  const path = `${projectId}/${Date.now()}-${safeName}`;
+
+  const { error } = await client.storage
+    .from(bucket)
+    .upload(path, file, {
+      contentType: resolveContentType(file),
+      cacheControl: '3600',
+      upsert: false
+    });
+
+  if (error) throw error;
+
+  const { data } = client.storage.from(bucket).getPublicUrl(path);
+  return data.publicUrl;
+}
+
+function getClient() {
+  if (!supabase) {
+    throw new Error(
+      'Supabase no está configurado. Define VITE_SUPABASE_URL y VITE_SUPABASE_ANON_KEY en el archivo .env y reinicia Vite.'
+    );
+  }
+  return supabase;
+}
+
+/**
+ * Crea un proyecto nuevo.
+ * @param {string} name
+ * @param {Array} sceneData
+ * @returns {Promise<object>} Registro creado (incluye id, created_at, etc.)
+ */
+export async function createProject(name, sceneData = []) {
+  const { data, error } = await getClient()
+    .from(TABLES.projects)
+    .insert({ name, scene_data: sceneData })
+    .select()
+    .single();
+
+  if (error) throw error;
+  return data;
+}
+
+/**
+ * Obtiene un proyecto por ID.
+ * @param {string} id UUID del proyecto
+ * @returns {Promise<object>}
+ */
+export async function getProject(id) {
+  const { data, error } = await getClient()
+    .from(TABLES.projects)
+    .select('*')
+    .eq('id', id)
+    .single();
+
+  if (error) throw error;
+  return data;
+}
+
+/**
+ * Guarda el estado de la escena (array editorElements) en scene_data (JSONB).
+ * @param {string} id UUID del proyecto
+ * @param {Array} sceneData
+ */
+export async function saveProjectScene(id, sceneData) {
+  // Sin .select(): el UPDATE no necesita devolver columnas y así evitamos
+  // errores de caché de esquema (PGRST204) por columnas no reconocidas.
+  const { error } = await getClient()
+    .from(TABLES.projects)
+    .update({
+      scene_data: sceneData,
+      updated_at: new Date().toISOString()
+    })
+    .eq('id', id);
+
+  if (error) throw error;
+}
+
+/**
+ * Lista todos los proyectos, del más reciente al más antiguo.
+ * @returns {Promise<Array>}
+ */
+export async function listProjects() {
+  const { data, error } = await getClient()
+    .from(TABLES.projects)
+    .select('*')
+    .order('created_at', { ascending: false });
+
+  if (error) throw error;
+  return data ?? [];
+}
+
+/**
+ * Elimina un proyecto por ID.
+ * @param {string} id UUID del proyecto
+ */
+export async function deleteProject(id) {
+  const { error } = await getClient()
+    .from(TABLES.projects)
+    .delete()
+    .eq('id', id);
+
+  if (error) throw error;
+}
+
+/**
+ * Actualiza el target MindAR (.mind) asociado a un proyecto.
+ * Pasar null restablece el target de ejemplo.
+ * @param {string} id UUID del proyecto
+ * @param {string|null} targetSrc URL pública del archivo .mind
+ */
+export async function updateProjectTarget(id, targetSrc) {
+  const { error } = await getClient()
+    .from(TABLES.projects)
+    .update({
+      target_src: targetSrc,
+      updated_at: new Date().toISOString()
+    })
+    .eq('id', id);
+
+  if (error) throw error;
+}
+
+/**
+ * Sube un archivo .mind a Supabase Storage y devuelve su URL pública.
+ * @param {File} file
+ * @param {string} projectId
+ * @returns {Promise<string>}
+ */
+export async function uploadTargetFile(file, projectId) {
+  if (!file) throw new Error('No se seleccionó ningún archivo.');
+  if (!file.name.toLowerCase().endsWith('.mind')) {
+    throw new Error('El archivo debe tener extensión .mind.');
+  }
+
+  return uploadToStorage(TARGET_BUCKET, file, projectId);
+}
+
+/**
+ * Sube una imagen, un video, una animación Lottie (.json) o un modelo 3D
+ * (.glb/.gltf) a Supabase Storage y devuelve su URL pública.
+ * @param {File} file
+ * @param {string} projectId
+ * @returns {Promise<string>}
+ */
+export async function uploadAssetFile(file, projectId) {
+  if (!file) throw new Error('No se seleccionó ningún archivo.');
+
+  const name = file.name.toLowerCase();
+  const type = String(file.type || '').toLowerCase();
+  const isImage = file.type.startsWith('image/')
+    || /\.(png|jpe?g|gif|webp|avif|svg)$/.test(name);
+  const isVideo = file.type.startsWith('video/')
+    || /\.(mp4|webm|mov|m4v|ogv)$/.test(name);
+  const isLottie = name.endsWith('.json');
+  const isModel = /\.(glb|gltf)$/.test(name)
+    || type === 'model/gltf-binary'
+    || type === 'model/gltf+json';
+
+  if (!isImage && !isVideo && !isLottie && !isModel) {
+    throw new Error('El archivo debe ser una imagen, un video, una animación Lottie (.json) o un modelo 3D (.glb/.gltf).');
+  }
+
+  try {
+    return await uploadToStorage(ASSET_BUCKET, file, projectId);
+  } catch (error) {
+    // Si el bucket dedicado aún no existe, usar el de targets para que la
+    // app siga funcionando. Ejecuta supabase/add_asset_bucket.sql para crearlo.
+    if (!isBucketMissingError(error)) throw error;
+
+    console.warn(
+      'El bucket "ar-assets" no existe todavía. El archivo se guardará en "ar-targets". ' +
+      'Ejecuta supabase/add_asset_bucket.sql en Supabase para usar el bucket dedicado.'
+    );
+
+    return uploadToStorage(TARGET_BUCKET, file, projectId);
+  }
+}

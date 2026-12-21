@@ -1,4 +1,6 @@
 import { store } from '@core/Store';
+import { saveProjectScene } from '@core/database';
+import { cleanupAnimationTree } from '@utils/arAnimations';
 
 // Inicializar estado del editor si no existe
 if (!store.get('editorElements')) {
@@ -6,6 +8,100 @@ if (!store.get('editorElements')) {
 }
 if (!store.get('selectedElementId')) {
   store.set('selectedElementId', null);
+}
+if (store.get('currentProjectId') === undefined) {
+  store.set('currentProjectId', null);
+}
+
+// Preferencia de "Modo Preview" (edición libre sin target físico).
+// Se guarda en localStorage para recordarla entre visitas y recargas.
+const PREVIEW_MODE_KEY = 'cti-ar-preview-mode';
+
+const readPreviewPreference = () => {
+  try {
+    return window.localStorage.getItem(PREVIEW_MODE_KEY) === '1';
+  } catch (error) {
+    return false;
+  }
+};
+
+if (store.get('isPreviewMode') === undefined) {
+  store.set('isPreviewMode', readPreviewPreference());
+}
+
+// Herramienta activa del gizmo 3D: mover, rotar o escalar.
+const TRANSFORM_MODES = ['translate', 'rotate', 'scale'];
+
+if (!TRANSFORM_MODES.includes(store.get('transformMode'))) {
+  store.set('transformMode', 'translate');
+}
+
+/**
+ * Obtiene el ID del proyecto desde la URL.
+ * Soporta: #/editor/<id>, #/editor?id=<id> y ?id=<id> en la query string.
+ * @returns {string|null}
+ */
+export function getProjectIdFromUrl() {
+  const hash = window.location.hash.slice(1);
+  const [path = '', queryString = ''] = hash.split('?');
+  const segments = path.split('/').filter(Boolean);
+
+  const queryId = new URLSearchParams(queryString).get('id')
+    || new URLSearchParams(window.location.search).get('id');
+  if (queryId) return queryId;
+
+  if ((segments[0] === 'editor' || segments[0] === 'player') && segments[1]) return segments[1];
+  return null;
+}
+
+// Cola para serializar escrituras y evitar que guardados rápidos lleguen desordenados
+let saveQueue = Promise.resolve();
+
+/**
+ * Guarda el array editorElements en projects.scene_data (JSONB).
+ * Requiere un currentProjectId en el store o un ID en la URL.
+ * @returns {Promise<object|null>}
+ */
+export function saveProject() {
+  const projectId = store.get('currentProjectId') || getProjectIdFromUrl();
+  if (!projectId) return Promise.resolve(null);
+
+  const sceneData = store.get('editorElements') || [];
+
+  saveQueue = saveQueue
+    .catch(() => {}) // un fallo anterior no debe bloquear el siguiente guardado
+    .then(() => saveProjectScene(projectId, sceneData))
+    .catch((error) => {
+      console.error('Error guardando el proyecto en Supabase:', error);
+      throw error;
+    });
+
+  return saveQueue;
+}
+
+let persistTimer = null;
+
+const persist = () => {
+  // Debounce: evita decenas de escrituras al mover sliders o escribir texto
+  if (persistTimer) clearTimeout(persistTimer);
+
+  persistTimer = setTimeout(() => {
+    persistTimer = null;
+    saveProject().catch(() => {
+      // El error ya se registró en consola dentro de saveProject
+    });
+  }, 400);
+};
+
+/**
+ * Fuerza el guardado pendiente (por ejemplo, al salir del editor).
+ * @returns {Promise<object|null>}
+ */
+export function flushSave() {
+  if (!persistTimer) return saveQueue;
+  clearTimeout(persistTimer);
+  persistTimer = null;
+  return saveProject();
 }
 
 export const editorActions = {
@@ -18,7 +114,10 @@ export const editorActions = {
       defaultProps = { 
         src: 'https://cdn.jsdelivr.net/gh/hiukim/mind-ar-js@1.2.5/examples/image-tracking/assets/card-example/card.png',
         width: 1, 
-        height: 1 
+        height: 1,
+        fitMode: 'stretch',
+        cropZoom: 1,
+        lockAspect: true
       };
     } else if (type === 'video') {
       defaultProps = { 
@@ -27,43 +126,127 @@ export const editorActions = {
         width: 1.6, 
         height: 0.9, 
         autoplay: true, 
-        loop: true 
+        loop: true,
+        fitMode: 'stretch',
+        cropZoom: 1,
+        lockAspect: true
       };
     } else if (type === 'box') {
       defaultProps = { color: '#FF0000' };
     } else if (type === 'text') {
       defaultProps = { value: 'Texto AR', color: '#FFFFFF' };
+    } else if (type === 'lottie') {
+      defaultProps = {
+        // Animación Lottie de ejemplo servida desde public/lottie/sample.json
+        src: '/lottie/sample.json',
+        width: 1,
+        height: 1
+      };
+    } else if (type === 'model-3d') {
+      // El modelo se sube desde el Inspector (bucket ar-assets) o se indica su URL.
+      // Las animaciones embebidas del GLB se reproducen si playAnimations !== false.
+      defaultProps = {
+        src: '',
+        playAnimations: true
+      };
     }
 
     const newElement = {
-      id: Date.now().toString(),
+      id: `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`,
       type,
-      position: { x: 0, y: 0, z: 0.5 },
+      // z muy bajo: el contenido queda pegado al target y el temblor del
+      // tracking se percibe mucho menos (antes 0.5 amplificaba el movimiento).
+      position: { x: 0, y: 0, z: 0.01 },
       scale: { x: 1, y: 1, z: 1 },
       rotation: { x: 0, y: 0, z: 0 },
+      // Animaciones (persistidas en scene_data / Supabase)
+      cssEffect: '',
+      animation: null,
       ...defaultProps,
       ...properties
     };
 
     store.set('editorElements', [...elements, newElement]);
     store.set('selectedElementId', newElement.id);
+    persist();
   },
 
   updateElement: (id, updates) => {
     const elements = store.get('editorElements');
-    const updatedElements = elements.map(el => 
-      el.id === id ? { ...el, ...updates } : el
+    const key = String(id);
+    const updatedElements = elements.map(el =>
+      String(el.id) === key ? { ...el, ...updates } : el
     );
     store.set('editorElements', updatedElements);
+    persist();
   },
 
   selectElement: (id) => {
     store.set('selectedElementId', id);
   },
 
+  /**
+   * Activa o desactiva el Modo Preview (edición libre sin target físico).
+   * Persiste la preferencia en el store y en localStorage.
+   */
+  setPreviewMode: (enabled) => {
+    const value = Boolean(enabled);
+    store.set('isPreviewMode', value);
+
+    try {
+      window.localStorage.setItem(PREVIEW_MODE_KEY, value ? '1' : '0');
+    } catch (error) {
+      // localStorage no disponible (modo privado): se mantiene en memoria
+    }
+  },
+
+  togglePreviewMode: () => {
+    editorActions.setPreviewMode(!store.get('isPreviewMode'));
+  },
+
+  /**
+   * Cambia la herramienta activa del gizmo 3D (translate/rotate/scale).
+   * El gizmo solo se muestra en Modo Preview y con un elemento seleccionado.
+   */
+  setTransformMode: (mode) => {
+    if (!TRANSFORM_MODES.includes(mode)) return;
+    store.set('transformMode', mode);
+  },
+
+  /**
+   * Elimina un elemento del store y de la escena A-Frame al instante.
+   * La eliminación directa en el DOM garantiza que el objeto desaparezca
+   * aunque la escena aún no esté lista o falle la sincronización.
+   */
   deleteElement: (id) => {
+    const key = String(id);
     const elements = store.get('editorElements');
-    store.set('editorElements', elements.filter(el => el.id !== id));
+
+    // Quitar el asset nativo (imagen/video) y liberar el video
+    const asset = document.getElementById(`asset-${key}`);
+    if (asset) {
+      if (asset.tagName === 'VIDEO') {
+        try { asset.pause(); } catch (error) { /* noop */ }
+        if (asset.srcObject) {
+          asset.srcObject.getTracks().forEach(track => track.stop());
+        }
+        asset.removeAttribute('src');
+        try { asset.load(); } catch (error) { /* noop */ }
+      }
+      asset.remove();
+    }
+
+    // Quitar la entidad 3D de la escena (limpia antes animaciones/Lottie)
+    const entity = document.getElementById(key);
+    if (entity) {
+      cleanupAnimationTree(entity);
+      if (typeof entity.remove === 'function' && entity.closest('a-scene')) {
+        entity.remove();
+      }
+    }
+
+    store.set('editorElements', elements.filter(el => String(el.id) !== key));
     store.set('selectedElementId', null);
+    persist();
   }
 };
