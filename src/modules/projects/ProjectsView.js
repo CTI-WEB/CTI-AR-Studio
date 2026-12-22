@@ -1,63 +1,155 @@
 import { createElement } from '@utils/dom';
 import { View } from '@components/View';
+import { Button } from '@components/Button';
 import { store } from '@core/Store';
+import { onViewCleanup } from '@core/lifecycle';
+import { listProjects, isSupabaseConfigured } from '@core/database';
+import { createProjectCard, openCreateProjectModal } from './projectCards';
+
+const PROJECTS_PER_PAGE = 12;
 
 export function ProjectsView() {
   const content = createElement('div');
-  
-  // Contenedor para la lista
-  const listContainer = createElement('div', { 
-    classNames: ['projects-list'],
-    attributes: { style: 'display: flex; flex-direction: column; gap: 1rem; margin-top: 2rem;' }
+
+  const summary = createElement('p', {
+    classNames: ['projects-page__summary'],
+    attributes: { 'aria-live': 'polite' }
+  });
+  const grid = createElement('div', { classNames: ['grid', 'grid--cards'] });
+  const pagination = createElement('nav', {
+    classNames: ['projects-pagination'],
+    attributes: { 'aria-label': 'Paginación de proyectos' }
   });
 
-  // Función para renderizar la lista
-  const renderList = () => {
-    listContainer.innerHTML = ''; // Limpiar lista actual
-    const projects = store.get('projects');
+  content.append(summary, grid, pagination);
 
-    if (projects.length === 0) {
-      listContainer.innerHTML = '<p style="color: var(--text-tertiary); text-align: center;">No hay proyectos creados aún.</p>';
+  let projects = [];
+  let currentPage = 1;
+  let disposed = false;
+
+  onViewCleanup(() => { disposed = true; });
+
+  const renderState = (message, type) => {
+    grid.innerHTML = '';
+    grid.appendChild(createElement('div', {
+      classNames: ['state-message', `state-message--${type}`],
+      content: message
+    }));
+  };
+
+  const renderPagination = (totalPages) => {
+    pagination.innerHTML = '';
+    if (totalPages <= 1) return;
+
+    const prevBtn = Button({
+      variant: 'outline',
+      size: 'sm',
+      label: 'Anterior',
+      onClick: () => {
+        if (currentPage <= 1) return;
+        currentPage -= 1;
+        renderPage();
+        grid.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      }
+    });
+    prevBtn.disabled = currentPage === 1;
+
+    const info = createElement('span', {
+      classNames: ['projects-pagination__info'],
+      content: `Página ${currentPage} de ${totalPages}`
+    });
+
+    const nextBtn = Button({
+      variant: 'outline',
+      size: 'sm',
+      label: 'Siguiente',
+      onClick: () => {
+        if (currentPage >= totalPages) return;
+        currentPage += 1;
+        renderPage();
+        grid.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      }
+    });
+    nextBtn.disabled = currentPage === totalPages;
+
+    pagination.append(prevBtn, info, nextBtn);
+  };
+
+  const renderPage = () => {
+    const total = projects.length;
+    if (!total) {
+      summary.textContent = '';
+      pagination.innerHTML = '';
+      renderState('Todavía no tienes proyectos. Crea uno con el botón "Nuevo Proyecto".', 'empty');
       return;
     }
 
-    projects.forEach(project => {
-      const card = createElement('div');
-      card.style.cssText = `
-        background: var(--bg-secondary);
-        padding: 1.5rem;
-        border-radius: var(--radius-lg);
-        border: 1px solid var(--border-primary);
-        display: flex;
-        justify-content: space-between;
-        align-items: center;
-      `;
-      
-      card.innerHTML = `
-        <div>
-          <h3 style="font-weight: 600; color: var(--text-primary);">${project.name}</h3>
-          <span style="font-size: 0.875rem; color: var(--text-tertiary);">Creado: ${project.date}</span>
-        </div>
-        <div style="display: flex; gap: 0.5rem;">
-          <button class="btn btn--outline btn--sm">Editar</button>
-          <button class="btn btn--ghost btn--sm" style="color: var(--color-error);">Eliminar</button>
-        </div>
-      `;
-      listContainer.appendChild(card);
+    const totalPages = Math.max(1, Math.ceil(total / PROJECTS_PER_PAGE));
+    if (currentPage > totalPages) currentPage = totalPages;
+    if (currentPage < 1) currentPage = 1;
+
+    const start = (currentPage - 1) * PROJECTS_PER_PAGE;
+    const pageProjects = projects.slice(start, start + PROJECTS_PER_PAGE);
+
+    grid.innerHTML = '';
+    pageProjects.forEach(project => {
+      grid.appendChild(createProjectCard(project, { onChanged: loadProjects }));
     });
+
+    summary.textContent = `Mostrando ${start + 1}–${start + pageProjects.length} de ${total} ${total === 1 ? 'proyecto' : 'proyectos'}`;
+    renderPagination(totalPages);
   };
 
-  // Renderizar inicial
-  renderList();
+  const loadProjects = async () => {
+    if (disposed) return;
+    renderState('Cargando proyectos...', 'loading');
+    summary.textContent = '';
+    pagination.innerHTML = '';
 
-  // Suscribirse a cambios para actualizar la lista automáticamente
-  store.subscribe('projects', renderList);
+    try {
+      const data = await listProjects();
+      if (disposed) return;
+      projects = Array.isArray(data) ? data : [];
 
-  content.appendChild(listContainer);
+      // Mantener el store sincronizado (estadísticas del Dashboard, etc.)
+      store.set('projects', projects.map(project => ({
+        id: project.id,
+        name: project.name,
+        date: project.created_at ? project.created_at.split('T')[0] : ''
+      })));
+
+      renderPage();
+    } catch (error) {
+      if (disposed) return;
+      console.error('Error cargando proyectos desde Supabase:', error);
+      projects = [];
+      store.set('projects', []);
+      summary.textContent = '';
+      pagination.innerHTML = '';
+      renderState(
+        isSupabaseConfigured
+          ? 'No pudimos cargar tus proyectos. Revisa tu conexión e inténtalo de nuevo.'
+          : 'Supabase no está configurado. Añade VITE_SUPABASE_URL y VITE_SUPABASE_ANON_KEY en .env y reinicia Vite.',
+        'error'
+      );
+    }
+  };
+
+  loadProjects();
 
   return View({
     title: 'Mis Proyectos',
-    description: 'Administra y edita tus experiencias WebAR',
-    content
+    description: 'Todos tus proyectos WebAR: edita, comparte, crea targets y revisa sus escaneos.',
+    content,
+    actions: [Button({
+      variant: 'primary',
+      label: 'Nuevo Proyecto',
+      onClick: () => openCreateProjectModal({
+        onCreated: async () => {
+          currentPage = 1;
+          await loadProjects();
+        }
+      })
+    })]
   });
 }

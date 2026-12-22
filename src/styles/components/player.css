@@ -91,6 +91,13 @@ body.player-mode .main__content {
   color: #ffb4b4;
 }
 
+/* MindAR inyecta su overlay de escaneo en <body>, por encima de la vista.
+   En el Player es solo decorativo: si captura los clics, el botón de audio
+   (y cualquier toque sobre la escena) nunca recibe el gesto del usuario. */
+body.player-mode .mindar-ui-overlay {
+  pointer-events: none !important;
+}
+
 /* Botón flotante de sonido de los videos (esquina superior derecha) */
 .player-audio-toggle {
   position: absolute;
@@ -130,8 +137,43 @@ body.player-mode .main__content {
   border-color: rgba(255, 255, 255, 0.75);
 }
 
+/* Estado "Audio bloqueado": pastilla visible con icono silenciado + texto */
+.player-audio-toggle.is-blocked {
+  width: auto;
+  padding: 0 0.8rem 0 0.6rem;
+  gap: 0.35rem;
+  background: rgba(146, 64, 14, 0.92);
+  border-color: #fbbf24;
+  border-radius: 999px;
+  color: #fff7ed;
+}
+
+.player-audio-toggle.is-blocked:hover,
+.player-audio-toggle.is-blocked:focus-visible {
+  background: rgba(180, 83, 9, 0.96);
+  border-color: #fde68a;
+}
+
+.player-audio-toggle__label {
+  display: none;
+  font-size: 0.75rem;
+  font-weight: 600;
+  line-height: 1;
+  white-space: nowrap;
+}
+
+.player-audio-toggle.is-blocked .player-audio-toggle__label {
+  display: inline;
+}
+
 .player-audio-toggle svg {
   display: block;
+  flex-shrink: 0;
   width: 22px;
   height: 22px;
+}
+
+.player-audio-toggle.is-blocked svg {
+  width: 20px;
+  height: 20px;
 }

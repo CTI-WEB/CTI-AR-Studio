@@ -4,14 +4,10 @@ import { stopAllCameraStreams } from '@utils/arTeardown';
 import { routes } from './routes';
 import { DashboardView } from '@modules/dashboard/DashboardView';
 import { ProjectsView } from '@modules/projects/ProjectsView';
-import { TemplatesView } from '@modules/templates/TemplatesView';
-import { AssetsView } from '@modules/assets/AssetsView';
-import { PublicationsView } from '@modules/publications/PublicationsView';
 import { SettingsView } from '@modules/settings/SettingsView';
 import { EditorView } from '@modules/editor/EditorView';
-import { TestVideoView } from '@modules/test/TestVideoView';
 import { PlayerView } from '@modules/player/PlayerView';
-const views = { dashboard: DashboardView, projects: ProjectsView, templates: TemplatesView, assets: AssetsView, publications: PublicationsView, settings: SettingsView, editor: EditorView, player: PlayerView, test: TestVideoView };
+const views = { dashboard: DashboardView, projects: ProjectsView, settings: SettingsView, editor: EditorView, player: PlayerView };
 export class Router {
   constructor() { this.init(); }
   init() {

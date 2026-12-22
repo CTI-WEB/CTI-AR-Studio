@@ -58,6 +58,27 @@ export function ElementInspector() {
 
   container.append(previewRow, previewHint);
 
+  // Referencia visual del target en Modo Preview (plano 2D inamovible)
+  const referenceRow = createElement('label', {
+    classNames: ['inspector-checkbox', 'inspector-reference-toggle']
+  });
+  const referenceToggle = createElement('input', {
+    attributes: { type: 'checkbox', 'aria-label': 'Mostrar Referencia de Target' }
+  });
+  referenceToggle.checked = store.get('showTargetReference') !== false;
+  referenceRow.append(
+    referenceToggle,
+    createElement('span', { content: 'Mostrar Referencia de Target' })
+  );
+  referenceToggle.addEventListener('change', () => {
+    editorActions.setShowTargetReference(referenceToggle.checked);
+  });
+  const referenceHint = createElement('p', {
+    classNames: ['inspector-hint'],
+    content: 'Plano 2D con la imagen del target en el origen. Solo guía visual en Modo Preview: no se puede seleccionar ni mover.'
+  });
+  container.append(referenceRow, referenceHint);
+
   const listContainer = createElement('div', { classNames: ['inspector-list'] });
   container.appendChild(listContainer);
 
@@ -1122,6 +1143,9 @@ export function ElementInspector() {
     store.subscribe('isPreviewMode', (value) => {
       previewToggle.checked = Boolean(value);
       previewHint.style.display = value ? '' : 'none';
+    }),
+    store.subscribe('showTargetReference', (value) => {
+      referenceToggle.checked = Boolean(value);
     })
   ];
 

@@ -282,3 +282,14 @@
 .inspector-preview-toggle input {
   accent-color: var(--color-primary);
 }
+
+/* Checkbox de referencia visual del target (solo Modo Preview) */
+.inspector-reference-toggle {
+  margin: 0 0 var(--space-1);
+  padding: 0 var(--space-3);
+  user-select: none;
+}
+
+.inspector-reference-toggle input {
+  accent-color: var(--color-primary);
+}

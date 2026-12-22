@@ -1,4 +1,5 @@
 import { createClient } from '@supabase/supabase-js';
+import { getTargetReferenceUrl } from '@utils/mindarTargetCompiler';
 
 const supabaseUrl = import.meta.env.VITE_SUPABASE_URL;
 const supabaseAnonKey = import.meta.env.VITE_SUPABASE_ANON_KEY;
@@ -203,6 +204,46 @@ export async function uploadTargetFile(file, projectId) {
   }
 
   return uploadToStorage(TARGET_BUCKET, file, projectId);
+}
+
+/**
+ * Sube la imagen de referencia del target (.ref.jpg) junto al archivo .mind
+ * en el bucket "ar-targets", usando el mismo nombre base que `targetSrc`.
+ * El Editor la carga en Modo Preview como guía visual del target.
+ *
+ * @param {Blob} blob Imagen JPEG normalizada
+ * @param {string} targetSrc URL pública del archivo .mind
+ * @returns {Promise<string>} URL pública de la imagen de referencia
+ */
+export async function uploadTargetReference(blob, targetSrc) {
+  if (!blob) throw new Error('No hay imagen de referencia para subir.');
+
+  const referenceUrl = getTargetReferenceUrl(targetSrc);
+  if (!referenceUrl) {
+    throw new Error('El target debe ser un archivo .mind para asociarle una imagen de referencia.');
+  }
+
+  const marker = `/object/public/${TARGET_BUCKET}/`;
+  const markerIndex = referenceUrl.indexOf(marker);
+  if (markerIndex === -1) {
+    throw new Error('La URL del target no pertenece al bucket de targets.');
+  }
+
+  const path = decodeURIComponent(referenceUrl.slice(markerIndex + marker.length).split(/[?#]/)[0]);
+  const client = getClient();
+
+  const { error } = await client.storage
+    .from(TARGET_BUCKET)
+    .upload(path, blob, {
+      contentType: 'image/jpeg',
+      cacheControl: '3600',
+      upsert: true
+    });
+
+  if (error) throw error;
+
+  const { data } = client.storage.from(TARGET_BUCKET).getPublicUrl(path);
+  return data.publicUrl;
 }
 
 /**

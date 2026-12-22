@@ -163,29 +163,117 @@ export function PlayerView() {
 
     const elements = Array.isArray(sceneData) ? sceneData : [];
 
-    // Videos del Player: empiezan silenciados para que el navegador permita
-    // el autoplay. El botón de altavoz (esquina superior derecha) activa o
-    // desactiva el sonido de todos los videos de la escena.
+    // Videos del Player: el autoplay intenta iniciar con sonido (muted=false).
+    // Si el navegador bloquea el autoplay con audio, el video se reproduce
+    // silenciado y el botón de altavoz muestra el estado "Audio bloqueado".
+    // Al pulsar el botón se desbloquea el sonido (gesto de usuario).
     const videoEls = [];
-    let videosMuted = true;
     let audioToggle = null;
+    // 'unmuted' = sonido activo (o intentando arrancar con sonido)
+    // 'muted'   = silenciado manualmente por el usuario
+    // 'blocked' = el navegador bloqueó el autoplay con sonido
+    let audioState = 'unmuted';
 
-    const setVideosMuted = (muted) => {
-      videosMuted = muted;
-      videoEls.forEach((video) => {
-        video.muted = muted;
-        if (!muted) {
-          const playback = video.play();
-          if (playback && typeof playback.catch === 'function') playback.catch(() => {});
-        }
-      });
+    const renderAudioToggle = () => {
       if (!audioToggle) return;
-      audioToggle.classList.toggle('is-unmuted', !muted);
-      audioToggle.setAttribute('aria-pressed', muted ? 'false' : 'true');
-      const label = muted ? 'Activar sonido de los videos' : 'Silenciar videos';
+
+      const blocked = audioState === 'blocked';
+      const unmuted = audioState === 'unmuted';
+
+      audioToggle.classList.toggle('is-unmuted', unmuted);
+      audioToggle.classList.toggle('is-blocked', blocked);
+      audioToggle.setAttribute('aria-pressed', unmuted ? 'true' : 'false');
+
+      let label = 'Activar sonido de los videos';
+      if (blocked) label = 'Audio bloqueado. Activa el sonido de los videos';
+      else if (unmuted) label = 'Silenciar videos';
+
       audioToggle.setAttribute('aria-label', label);
       audioToggle.title = label;
-      audioToggle.innerHTML = muted ? AUDIO_ICON_MUTED : AUDIO_ICON_ON;
+
+      const icon = unmuted ? AUDIO_ICON_ON : AUDIO_ICON_MUTED;
+      audioToggle.innerHTML = `${icon}<span class="player-audio-toggle__label" aria-hidden="true">Audio bloqueado</span>`;
+    };
+
+    const playMuted = (video) => {
+      video.muted = true;
+      try {
+        const playback = video.play();
+        if (playback && typeof playback.catch === 'function') playback.catch(() => {});
+      } catch (error) {
+        // noop
+      }
+    };
+
+    const markAudioBlocked = () => {
+      if (disposed || audioState !== 'unmuted') return;
+      audioState = 'blocked';
+      // Si otro video ya estaba sonando, se silencia también para que el
+      // estado mostrado por el botón coincida con toda la escena.
+      videoEls.forEach((video) => { video.muted = true; });
+      renderAudioToggle();
+    };
+
+    /**
+     * Intenta reproducir el video con sonido. Si el navegador bloquea el
+     * autoplay con audio (NotAllowedError), lo reproduce silenciado y
+     * marca el estado "Audio bloqueado".
+     */
+    const attemptUnmutedPlayback = async (video) => {
+      if (disposed || !video) return;
+
+      video.muted = false;
+      try {
+        await video.play();
+        if (!disposed && audioState !== 'unmuted') {
+          video.muted = true;
+        }
+      } catch (error) {
+        if (disposed) return;
+        // AbortError: otra llamada a play() interrumpió esta; no es bloqueo.
+        if (error && error.name === 'AbortError') return;
+        markAudioBlocked();
+        playMuted(video);
+      }
+    };
+
+    const playAccordingToAudioState = (video) => {
+      if (audioState === 'unmuted') {
+        attemptUnmutedPlayback(video);
+      } else {
+        playMuted(video);
+      }
+    };
+
+    const unmuteAllVideos = () => {
+      audioState = 'unmuted';
+      renderAudioToggle();
+
+      videoEls.forEach((video) => {
+        video.muted = false;
+        let playback;
+        try {
+          playback = video.play();
+        } catch (error) {
+          playback = Promise.reject(error);
+        }
+        Promise.resolve(playback).catch((error) => {
+          if (disposed) return;
+          if (error && error.name === 'AbortError') return;
+          // El navegador sigue bloqueando el audio: mantener silencio.
+          playMuted(video);
+          if (audioState === 'unmuted') {
+            audioState = 'blocked';
+            renderAudioToggle();
+          }
+        });
+      });
+    };
+
+    const muteAllVideos = () => {
+      audioState = 'muted';
+      videoEls.forEach((video) => { video.muted = true; });
+      renderAudioToggle();
     };
 
     if (elements.some((el) => el && el.type === 'video')) {
@@ -193,26 +281,25 @@ export function PlayerView() {
         classNames: ['player-audio-toggle'],
         attributes: {
           type: 'button',
-          hidden: '',
-          'aria-pressed': 'false',
-          'aria-label': 'Activar sonido de los videos',
-          title: 'Activar sonido de los videos'
+          'aria-pressed': 'true',
+          'aria-label': 'Silenciar videos',
+          title: 'Silenciar videos'
         }
       });
-      audioToggle.innerHTML = AUDIO_ICON_MUTED;
       audioToggle.addEventListener('click', (event) => {
         event.preventDefault();
         event.stopPropagation();
-        setVideosMuted(!videosMuted);
+        if (audioState === 'unmuted') {
+          muteAllVideos();
+        } else {
+          // Desde 'blocked' o 'muted': el click es un gesto de usuario que
+          // permite reproducir con sonido.
+          unmuteAllVideos();
+        }
       });
+      // Botón de altavoz siempre visible desde que se monta la escena.
+      renderAudioToggle();
       container.appendChild(audioToggle);
-
-      // Visible cuando la escena ya está montada (no tapa el overlay de carga).
-      const revealAudioToggle = () => {
-        if (audioToggle) audioToggle.hidden = false;
-      };
-      if (scene.hasLoaded) revealAudioToggle();
-      else scene.addEventListener('loaded', revealAudioToggle, { once: true });
     }
 
     elements.forEach(el => {
@@ -273,11 +360,12 @@ export function PlayerView() {
 
         if (el.type === 'video') {
           asset.setAttribute('loop', '');
-          asset.setAttribute('muted', '');
           asset.setAttribute('playsinline', '');
           asset.setAttribute('webkit-playsinline', '');
           asset.setAttribute('preload', 'auto');
-          asset.muted = true;
+          // Sin atributo muted: el primer intento de reproducción es con sonido.
+          asset.muted = false;
+          asset.defaultMuted = false;
           asset.playsInline = true;
           videoEls.push(asset);
         }
@@ -291,9 +379,7 @@ export function PlayerView() {
           if (el.type === 'video') {
             visual.setAttribute('width', el.width || 1.6);
             visual.setAttribute('height', el.height || 0.9);
-            asset.play().catch(() => {
-              // Autoplay bloqueado: el usuario puede tocar el video para reproducirlo
-            });
+            playAccordingToAudioState(asset);
           } else {
             visual.setAttribute('width', el.width || 1);
             visual.setAttribute('height', el.height || 1);
@@ -315,7 +401,11 @@ export function PlayerView() {
 
         // Desbloquear reproducción con un toque en móviles
         entity.addEventListener('click', () => {
-          if (isVideo) asset.play().catch(() => {});
+          if (!isVideo) return;
+          // Un toque sobre el video también es un gesto de usuario: si el
+          // audio estaba bloqueado, intentar desbloquearlo.
+          if (audioState === 'blocked') unmuteAllVideos();
+          else playAccordingToAudioState(asset);
         });
       }
 

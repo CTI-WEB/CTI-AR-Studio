@@ -222,6 +222,7 @@ export async function compileImageFileToMind(file, options = {}) {
 
   return {
     bytes,
+    canvas: prepared.canvas,
     width: prepared.width,
     height: prepared.height,
     sourceWidth: prepared.sourceWidth,
@@ -229,6 +230,20 @@ export async function compileImageFileToMind(file, options = {}) {
     scaled: prepared.scaled
   };
 }
+
+/**
+ * Devuelve la URL pública de la imagen de referencia asociada a un target
+ * `.mind` (mismo nombre que el `.mind` pero con extensión `.ref.jpg`).
+ * Devuelve '' si la URL no termina en `.mind`.
+ * @param {string} targetSrc
+ * @returns {string}
+ */
+export const getTargetReferenceUrl = (targetSrc) => {
+  if (typeof targetSrc !== 'string') return '';
+  const match = targetSrc.trim().match(/^(.*)\.mind(\?[^#]*)?(#.*)?$/i);
+  if (!match) return '';
+  return `${match[1]}.ref.jpg${match[2] || ''}${match[3] || ''}`;
+};
 
 /**
  * Construye un nombre de archivo `.mind` seguro y legible.

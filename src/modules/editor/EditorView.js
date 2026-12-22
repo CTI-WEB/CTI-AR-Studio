@@ -9,6 +9,7 @@ import { onViewCleanup } from '@core/lifecycle';
 import { getProject, uploadTargetFile, updateProjectTarget } from '@core/database';
 import { applyMediaTextureTransform } from '@utils/arTexture';
 import { buildMindarImageAttribute } from '@utils/mindarConfig';
+import { getTargetReferenceUrl } from '@utils/mindarTargetCompiler';
 import { teardownARScene, guardMindarResize } from '@utils/arTeardown';
 import { ensureTransformControlsComponent, DEFAULT_GIZMO_SIZE } from '@utils/aframeTransformControls';
 import {
@@ -20,6 +21,10 @@ import {
 } from '@utils/arAnimations';
 
 const DEFAULT_TARGET_SRC = 'https://raw.githubusercontent.com/hiukim/mind-ar-js/master/examples/image-tracking/assets/card-example/card.mind';
+const DEFAULT_TARGET_IMAGE_SRC = 'https://cdn.jsdelivr.net/gh/hiukim/mind-ar-js@1.2.5/examples/image-tracking/assets/card-example/card.png';
+
+// Tamaño máximo (lado mayor, en unidades de escena) del plano guía del target.
+const TARGET_REFERENCE_MAX_SIDE = 1.8;
 
 // Distancia de la cámara en Modo Preview (los elementos viven en z≈0)
 const PREVIEW_CAMERA_POSITION = '0 0 2';
@@ -49,6 +54,15 @@ export function EditorView() {
   let disposed = false;
   let currentTargetSrc = DEFAULT_TARGET_SRC;
   let currentProject = null;
+
+  // Plano 2D de referencia del target (solo guía visual en Modo Preview)
+  let targetRefRoot = null;
+  let targetRefPlaceholder = null;
+  let targetRefImage = null;
+  let targetRefFrame = null;
+  let targetRefFallback = null;
+  let targetRefCaption = null;
+  let targetRefToken = 0;
 
   const getSystem = () => (
     sceneEl && sceneEl.systems ? sceneEl.systems['mindar-image-system'] : null
@@ -124,6 +138,204 @@ export function EditorView() {
     origin.setAttribute('radius', '0.035');
     origin.setAttribute('color', '#ffffff');
     root.appendChild(origin);
+  };
+
+  // ---------------------------------------------------------------------------
+  // Referencia visual del Target (plano 2D inamovible en Modo Preview)
+  // ---------------------------------------------------------------------------
+  const setRefVisible = (node, visible) => {
+    if (!node) return;
+    node.setAttribute('visible', visible);
+    if (node.object3D) node.object3D.visible = visible;
+  };
+
+  const makeRefText = (value, y, width, color) => {
+    const text = document.createElement('a-entity');
+    text.setAttribute('position', `0 ${y} 0.004`);
+    text.setAttribute('text', {
+      value,
+      align: 'center',
+      color,
+      width,
+      baseline: 'center',
+      side: 'double'
+    });
+    return text;
+  };
+
+  const renderTargetReferenceFrame = (width, height) => {
+    if (!targetRefFrame) return;
+
+    while (targetRefFrame.firstChild) targetRefFrame.removeChild(targetRefFrame.firstChild);
+
+    const halfWidth = width / 2;
+    const halfHeight = height / 2;
+    const z = 0.003;
+    const corners = [
+      [-halfWidth, -halfHeight],
+      [halfWidth, -halfHeight],
+      [halfWidth, halfHeight],
+      [-halfWidth, halfHeight]
+    ];
+
+    corners.forEach((corner, index) => {
+      const next = corners[(index + 1) % corners.length];
+      const line = document.createElement('a-entity');
+      line.setAttribute('line', `start: ${corner[0]} ${corner[1]} ${z}; end: ${next[0]} ${next[1]} ${z}; color: #4cc9f0; opacity: 0.9`);
+      targetRefFrame.appendChild(line);
+    });
+
+    if (targetRefCaption) {
+      targetRefCaption.setAttribute('position', `0 ${(-halfHeight - 0.11).toFixed(3)} ${z}`);
+    }
+  };
+
+  const showTargetReferenceFallback = () => {
+    if (!targetRefPlaceholder || !targetRefImage) return;
+
+    targetRefPlaceholder.setAttribute('geometry', { primitive: 'plane', width: 1.6, height: 1 });
+    setRefVisible(targetRefPlaceholder, true);
+    setRefVisible(targetRefImage, false);
+    setRefVisible(targetRefFallback, true);
+    renderTargetReferenceFrame(1.6, 1);
+  };
+
+  const showTargetReferenceImage = (url, width, height) => {
+    if (!targetRefPlaceholder || !targetRefImage) return;
+
+    targetRefImage.setAttribute('geometry', { primitive: 'plane', width, height });
+    targetRefImage.setAttribute('material', {
+      shader: 'flat',
+      src: url,
+      color: '#ffffff',
+      opacity: 0.94,
+      transparent: true,
+      side: 'double'
+    });
+    setRefVisible(targetRefPlaceholder, false);
+    setRefVisible(targetRefImage, true);
+    setRefVisible(targetRefFallback, false);
+    renderTargetReferenceFrame(width, height);
+  };
+
+  const getCurrentTargetImageUrl = () => {
+    if (!currentTargetSrc || currentTargetSrc === DEFAULT_TARGET_SRC) return DEFAULT_TARGET_IMAGE_SRC;
+    return getTargetReferenceUrl(currentTargetSrc);
+  };
+
+  const updateTargetReference = () => {
+    if (!targetRefRoot) return;
+
+    const token = ++targetRefToken;
+    const url = getCurrentTargetImageUrl();
+
+    if (!url) {
+      showTargetReferenceFallback();
+      return;
+    }
+
+    const img = new Image();
+    img.crossOrigin = 'anonymous';
+    img.onload = () => {
+      if (disposed || token !== targetRefToken) return;
+
+      const naturalWidth = img.naturalWidth || 1;
+      const naturalHeight = img.naturalHeight || 1;
+      const aspect = naturalWidth / naturalHeight;
+      let width = TARGET_REFERENCE_MAX_SIDE;
+      let height = TARGET_REFERENCE_MAX_SIDE;
+      if (aspect >= 1) height = width / aspect;
+      else width = height * aspect;
+
+      if (!Number.isFinite(width) || !Number.isFinite(height) || width <= 0 || height <= 0) {
+        showTargetReferenceFallback();
+        return;
+      }
+      showTargetReferenceImage(url, width, height);
+    };
+    img.onerror = () => {
+      if (disposed || token !== targetRefToken) return;
+      showTargetReferenceFallback();
+    };
+    img.src = url;
+  };
+
+  const applyTargetReferenceVisibility = () => {
+    if (!targetRefRoot) return;
+    setRefVisible(targetRefRoot, store.get('showTargetReference') !== false);
+  };
+
+  /**
+   * Crea el plano guía dentro de #preview-root (fuera de #target-root):
+   *  - sin clase .editable: el raycaster del cursor no lo intersecta,
+   *  - fuera de la lista de elementos y sin ID seleccionable: el gizmo no
+   *    puede adjuntarse a él,
+   *  - visible solo en Modo Preview y si el checkbox está activo.
+   */
+  const setupTargetReference = (previewRoot) => {
+    if (!previewRoot) return;
+
+    const root = document.createElement('a-entity');
+    root.id = 'target-reference-root';
+    root.setAttribute('position', '0 0 0');
+
+    const placeholder = document.createElement('a-entity');
+    placeholder.id = 'target-reference-placeholder';
+    placeholder.setAttribute('geometry', { primitive: 'plane', width: 1.6, height: 1 });
+    placeholder.setAttribute('material', {
+      shader: 'flat',
+      color: '#0f172a',
+      opacity: 0.35,
+      transparent: true,
+      side: 'double'
+    });
+
+    const image = document.createElement('a-entity');
+    image.id = 'target-reference-image';
+    image.setAttribute('visible', false);
+    image.setAttribute('geometry', { primitive: 'plane', width: 1.6, height: 1 });
+    image.setAttribute('material', {
+      shader: 'flat',
+      color: '#ffffff',
+      opacity: 0.94,
+      transparent: true,
+      side: 'double'
+    });
+
+    const frame = document.createElement('a-entity');
+    frame.id = 'target-reference-frame';
+
+    const fallback = document.createElement('a-entity');
+    fallback.id = 'target-reference-fallback';
+    fallback.append(
+      makeRefText('Imagen de referencia no disponible', 0.1, 1.45, '#e2e8f0'),
+      makeRefText('Crea el Target AR desde una imagen', -0.1, 1.35, '#94a3b8')
+    );
+
+    const caption = makeRefText('Referencia del Target · guía visual', -0.61, 1.45, '#7dd3fc');
+
+    root.append(placeholder, image, frame, fallback, caption);
+    previewRoot.appendChild(root);
+
+    targetRefRoot = root;
+    targetRefPlaceholder = placeholder;
+    targetRefImage = image;
+    targetRefFrame = frame;
+    targetRefFallback = fallback;
+    targetRefCaption = caption;
+
+    applyTargetReferenceVisibility();
+    updateTargetReference();
+  };
+
+  const clearTargetReference = () => {
+    targetRefToken += 1;
+    targetRefRoot = null;
+    targetRefPlaceholder = null;
+    targetRefImage = null;
+    targetRefFrame = null;
+    targetRefFallback = null;
+    targetRefCaption = null;
   };
 
   /**
@@ -494,6 +706,7 @@ export function EditorView() {
     guardMindarResize(getSystem());
 
     buildPreviewHelpers(sceneWrapper.querySelector('#preview-root'));
+    setupTargetReference(sceneWrapper.querySelector('#preview-root'));
 
     // Si MindAR alcanza a emitir una actualización de tracking en Preview,
     // reafirmar el ancla en la identidad justo después.
@@ -530,6 +743,7 @@ export function EditorView() {
   const restartScene = (targetSrc) => {
     if (sceneEl) sceneEl.__ctiPreviewMode = false;
     detachGizmo();
+    clearTargetReference();
     teardownARScene(sceneEl, sceneWrapper, { removeContainer: false });
     sceneEl = null;
     sceneReady = false;
@@ -1046,6 +1260,10 @@ export function EditorView() {
     syncGizmo();
   }));
 
+  unsubscribes.push(store.subscribe('showTargetReference', () => {
+    applyTargetReferenceVisibility();
+  }));
+
   renderGizmoPanel();
 
   /**
@@ -1071,6 +1289,7 @@ export function EditorView() {
 
     if (sceneEl) sceneEl.__ctiPreviewMode = false;
     detachGizmo();
+    clearTargetReference();
 
     const sceneToTearDown = sceneEl;
     sceneEl = null;

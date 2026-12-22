@@ -29,6 +29,21 @@ if (store.get('isPreviewMode') === undefined) {
   store.set('isPreviewMode', readPreviewPreference());
 }
 
+// Preferencia del plano de referencia visual del target en Modo Preview.
+const TARGET_REFERENCE_KEY = 'cti-ar-show-target-reference';
+
+const readTargetReferencePreference = () => {
+  try {
+    return window.localStorage.getItem(TARGET_REFERENCE_KEY) !== '0';
+  } catch (error) {
+    return true;
+  }
+};
+
+if (store.get('showTargetReference') === undefined) {
+  store.set('showTargetReference', readTargetReferencePreference());
+}
+
 // Herramienta activa del gizmo 3D: mover, rotar o escalar.
 const TRANSFORM_MODES = ['translate', 'rotate', 'scale'];
 
@@ -202,6 +217,21 @@ export const editorActions = {
 
   togglePreviewMode: () => {
     editorActions.setPreviewMode(!store.get('isPreviewMode'));
+  },
+
+  /**
+   * Muestra u oculta el plano 2D de referencia del target en Modo Preview.
+   * Persiste la preferencia en el store y en localStorage.
+   */
+  setShowTargetReference: (enabled) => {
+    const value = Boolean(enabled);
+    store.set('showTargetReference', value);
+
+    try {
+      window.localStorage.setItem(TARGET_REFERENCE_KEY, value ? '1' : '0');
+    } catch (error) {
+      // localStorage no disponible (modo privado): se mantiene en memoria
+    }
   },
 
   /**
