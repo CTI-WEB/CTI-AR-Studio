@@ -2,7 +2,11 @@ import { createElement } from '@utils/dom';
 import { Button } from '@components/Button';
 import { store } from '@core/Store';
 import { onViewCleanup } from '@core/lifecycle';
-import { editorActions, getProjectIdFromUrl } from './store/editorStore';
+import {
+  editorActions,
+  getProjectIdFromUrl,
+  clampTargetReferenceOpacity
+} from './store/editorStore';
 import { uploadAssetFile } from '@core/database';
 import {
   CSS_EFFECT_OPTIONS,
@@ -77,7 +81,46 @@ export function ElementInspector() {
     classNames: ['inspector-hint'],
     content: 'Plano 2D con la imagen del target en el origen. Solo guía visual en Modo Preview: no se puede seleccionar ni mover.'
   });
-  container.append(referenceRow, referenceHint);
+
+  // Slider de opacidad del plano de referencia (0 = transparente, 1 = opaco).
+  const formatOpacity = (value) => clampTargetReferenceOpacity(value).toFixed(2);
+  const referenceOpacityField = createElement('div', {
+    classNames: ['inspector-field', 'inspector-reference-opacity']
+  });
+  const referenceOpacityHeader = createElement('div', {
+    classNames: ['inspector-reference-opacity__head']
+  });
+  const referenceOpacityLabel = createElement('label', {
+    attributes: { for: 'target-reference-opacity' },
+    content: 'Opacidad de Referencia'
+  });
+  const referenceOpacityValue = createElement('span', {
+    classNames: ['inspector-reference-opacity__value'],
+    attributes: { 'aria-hidden': 'true' }
+  });
+  const referenceOpacityInput = createElement('input', {
+    attributes: {
+      id: 'target-reference-opacity',
+      type: 'range',
+      min: '0',
+      max: '1',
+      step: '0.01',
+      'aria-label': 'Opacidad de Referencia'
+    }
+  });
+  const initialOpacity = clampTargetReferenceOpacity(store.get('targetReferenceOpacity'));
+  referenceOpacityInput.value = String(initialOpacity);
+  referenceOpacityValue.textContent = formatOpacity(initialOpacity);
+
+  referenceOpacityInput.addEventListener('input', () => {
+    const opacity = clampTargetReferenceOpacity(referenceOpacityInput.value);
+    referenceOpacityValue.textContent = formatOpacity(opacity);
+    editorActions.setTargetReferenceOpacity(opacity);
+  });
+
+  referenceOpacityHeader.append(referenceOpacityLabel, referenceOpacityValue);
+  referenceOpacityField.append(referenceOpacityHeader, referenceOpacityInput);
+  container.append(referenceRow, referenceOpacityField, referenceHint);
 
   const listContainer = createElement('div', { classNames: ['inspector-list'] });
   container.appendChild(listContainer);
@@ -1146,6 +1189,11 @@ export function ElementInspector() {
     }),
     store.subscribe('showTargetReference', (value) => {
       referenceToggle.checked = Boolean(value);
+    }),
+    store.subscribe('targetReferenceOpacity', (value) => {
+      const opacity = clampTargetReferenceOpacity(value);
+      referenceOpacityInput.value = String(opacity);
+      referenceOpacityValue.textContent = formatOpacity(opacity);
     })
   ];
 

@@ -44,6 +44,30 @@ if (store.get('showTargetReference') === undefined) {
   store.set('showTargetReference', readTargetReferencePreference());
 }
 
+// Opacidad del plano de referencia visual del target (0 = transparente, 1 = opaco).
+export const TARGET_REFERENCE_OPACITY_KEY = 'cti-ar-target-reference-opacity';
+export const DEFAULT_TARGET_REFERENCE_OPACITY = 0.94;
+
+export const clampTargetReferenceOpacity = (value, fallback = DEFAULT_TARGET_REFERENCE_OPACITY) => {
+  const parsed = typeof value === 'string' && value.trim() === '' ? NaN : Number(value);
+  if (!Number.isFinite(parsed)) return fallback;
+  return Math.min(1, Math.max(0, parsed));
+};
+
+const readTargetReferenceOpacity = () => {
+  try {
+    const raw = window.localStorage.getItem(TARGET_REFERENCE_OPACITY_KEY);
+    if (raw === null || raw === '') return DEFAULT_TARGET_REFERENCE_OPACITY;
+    return clampTargetReferenceOpacity(raw);
+  } catch (error) {
+    return DEFAULT_TARGET_REFERENCE_OPACITY;
+  }
+};
+
+if (store.get('targetReferenceOpacity') === undefined) {
+  store.set('targetReferenceOpacity', readTargetReferenceOpacity());
+}
+
 // Herramienta activa del gizmo 3D: mover, rotar o escalar.
 const TRANSFORM_MODES = ['translate', 'rotate', 'scale'];
 
@@ -229,6 +253,22 @@ export const editorActions = {
 
     try {
       window.localStorage.setItem(TARGET_REFERENCE_KEY, value ? '1' : '0');
+    } catch (error) {
+      // localStorage no disponible (modo privado): se mantiene en memoria
+    }
+  },
+
+  /**
+   * Ajusta en tiempo real la opacidad del plano de referencia del target (0-1).
+   * Persiste la preferencia en el store y en localStorage.
+   */
+  setTargetReferenceOpacity: (opacity) => {
+    const current = clampTargetReferenceOpacity(store.get('targetReferenceOpacity'));
+    const value = clampTargetReferenceOpacity(opacity, current);
+    store.set('targetReferenceOpacity', value);
+
+    try {
+      window.localStorage.setItem(TARGET_REFERENCE_OPACITY_KEY, String(value));
     } catch (error) {
       // localStorage no disponible (modo privado): se mantiene en memoria
     }

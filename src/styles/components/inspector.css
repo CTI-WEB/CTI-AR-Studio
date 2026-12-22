@@ -293,3 +293,22 @@
 .inspector-reference-toggle input {
   accent-color: var(--color-primary);
 }
+
+/* Slider de opacidad del plano de referencia del target (Modo Preview) */
+.inspector-reference-opacity {
+  margin: 0 0 var(--space-2);
+  padding: 0 var(--space-3);
+}
+
+.inspector-reference-opacity__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+}
+
+.inspector-reference-opacity__value {
+  color: var(--text-secondary);
+  font-size: var(--font-size-xs);
+  font-variant-numeric: tabular-nums;
+}

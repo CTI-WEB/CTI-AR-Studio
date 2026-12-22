@@ -3,7 +3,12 @@ import { View } from '@components/View';
 import { Button } from '@components/Button';
 import { Modal } from '@components/Modal';
 import { ElementInspector } from './ElementInspector';
-import { editorActions, getProjectIdFromUrl, flushSave } from './store/editorStore';
+import {
+  editorActions,
+  getProjectIdFromUrl,
+  flushSave,
+  clampTargetReferenceOpacity
+} from './store/editorStore';
 import { store } from '@core/Store';
 import { onViewCleanup } from '@core/lifecycle';
 import { getProject, uploadTargetFile, updateProjectTarget } from '@core/database';
@@ -23,8 +28,10 @@ import {
 const DEFAULT_TARGET_SRC = 'https://raw.githubusercontent.com/hiukim/mind-ar-js/master/examples/image-tracking/assets/card-example/card.mind';
 const DEFAULT_TARGET_IMAGE_SRC = 'https://cdn.jsdelivr.net/gh/hiukim/mind-ar-js@1.2.5/examples/image-tracking/assets/card-example/card.png';
 
-// Tamaño máximo (lado mayor, en unidades de escena) del plano guía del target.
-const TARGET_REFERENCE_MAX_SIDE = 1.8;
+// Ancho base (en unidades de escena) del plano guía del target. El alto se
+// calcula con la proporción real de la imagen para no deformarla.
+const TARGET_REFERENCE_BASE_WIDTH = 1;
+const TARGET_REFERENCE_PLACEHOLDER_BASE_OPACITY = 0.35;
 
 // Distancia de la cámara en Modo Preview (los elementos viven en z≈0)
 const PREVIEW_CAMERA_POSITION = '0 0 2';
@@ -163,6 +170,8 @@ export function EditorView() {
     return text;
   };
 
+  const getTargetReferenceOpacity = () => clampTargetReferenceOpacity(store.get('targetReferenceOpacity'));
+
   const renderTargetReferenceFrame = (width, height) => {
     if (!targetRefFrame) return;
 
@@ -190,25 +199,42 @@ export function EditorView() {
     }
   };
 
+  // Aplica la opacidad elegida en el Inspector sin recargar la imagen.
+  const applyTargetReferenceOpacity = () => {
+    if (!targetRefPlaceholder || !targetRefImage) return;
+    const opacity = getTargetReferenceOpacity();
+
+    targetRefImage.setAttribute('material', 'transparent', true);
+    targetRefImage.setAttribute('material', 'opacity', opacity);
+    targetRefPlaceholder.setAttribute('material', 'transparent', true);
+    targetRefPlaceholder.setAttribute('material', 'opacity', TARGET_REFERENCE_PLACEHOLDER_BASE_OPACITY * opacity);
+  };
+
   const showTargetReferenceFallback = () => {
     if (!targetRefPlaceholder || !targetRefImage) return;
 
-    targetRefPlaceholder.setAttribute('geometry', { primitive: 'plane', width: 1.6, height: 1 });
+    // Sin imagen de referencia disponible: cuadrado base de 1 x 1 unidades.
+    targetRefPlaceholder.setAttribute('width', TARGET_REFERENCE_BASE_WIDTH);
+    targetRefPlaceholder.setAttribute('height', TARGET_REFERENCE_BASE_WIDTH);
     setRefVisible(targetRefPlaceholder, true);
     setRefVisible(targetRefImage, false);
     setRefVisible(targetRefFallback, true);
-    renderTargetReferenceFrame(1.6, 1);
+    applyTargetReferenceOpacity();
+    renderTargetReferenceFrame(TARGET_REFERENCE_BASE_WIDTH, TARGET_REFERENCE_BASE_WIDTH);
   };
 
   const showTargetReferenceImage = (url, width, height) => {
     if (!targetRefPlaceholder || !targetRefImage) return;
 
-    targetRefImage.setAttribute('geometry', { primitive: 'plane', width, height });
+    // width/height salen del aspect ratio real de la imagen (sin deformar).
+    targetRefImage.setAttribute('width', width);
+    targetRefImage.setAttribute('height', height);
+    targetRefImage.setAttribute('position', '0 0 0');
     targetRefImage.setAttribute('material', {
       shader: 'flat',
       src: url,
       color: '#ffffff',
-      opacity: 0.94,
+      opacity: getTargetReferenceOpacity(),
       transparent: true,
       side: 'double'
     });
@@ -234,18 +260,23 @@ export function EditorView() {
       return;
     }
 
+    // Image() temporal para conocer las dimensiones reales del recurso.
     const img = new Image();
     img.crossOrigin = 'anonymous';
     img.onload = () => {
       if (disposed || token !== targetRefToken) return;
 
-      const naturalWidth = img.naturalWidth || 1;
-      const naturalHeight = img.naturalHeight || 1;
+      const naturalWidth = img.naturalWidth;
+      const naturalHeight = img.naturalHeight;
+      if (!naturalWidth || !naturalHeight) {
+        showTargetReferenceFallback();
+        return;
+      }
+
+      // Ancho base fijo de 1 unidad y alto proporcional al aspect ratio.
       const aspect = naturalWidth / naturalHeight;
-      let width = TARGET_REFERENCE_MAX_SIDE;
-      let height = TARGET_REFERENCE_MAX_SIDE;
-      if (aspect >= 1) height = width / aspect;
-      else width = height * aspect;
+      const width = TARGET_REFERENCE_BASE_WIDTH;
+      const height = width / aspect;
 
       if (!Number.isFinite(width) || !Number.isFinite(height) || width <= 0 || height <= 0) {
         showTargetReferenceFallback();
@@ -275,29 +306,35 @@ export function EditorView() {
   const setupTargetReference = (previewRoot) => {
     if (!previewRoot) return;
 
+    const initialOpacity = getTargetReferenceOpacity();
+
     const root = document.createElement('a-entity');
     root.id = 'target-reference-root';
     root.setAttribute('position', '0 0 0');
 
-    const placeholder = document.createElement('a-entity');
+    const placeholder = document.createElement('a-plane');
     placeholder.id = 'target-reference-placeholder';
-    placeholder.setAttribute('geometry', { primitive: 'plane', width: 1.6, height: 1 });
+    placeholder.setAttribute('position', '0 0 0');
+    placeholder.setAttribute('width', TARGET_REFERENCE_BASE_WIDTH);
+    placeholder.setAttribute('height', TARGET_REFERENCE_BASE_WIDTH);
     placeholder.setAttribute('material', {
       shader: 'flat',
       color: '#0f172a',
-      opacity: 0.35,
+      opacity: TARGET_REFERENCE_PLACEHOLDER_BASE_OPACITY * initialOpacity,
       transparent: true,
       side: 'double'
     });
 
-    const image = document.createElement('a-entity');
+    const image = document.createElement('a-plane');
     image.id = 'target-reference-image';
+    image.setAttribute('position', '0 0 0');
     image.setAttribute('visible', false);
-    image.setAttribute('geometry', { primitive: 'plane', width: 1.6, height: 1 });
+    image.setAttribute('width', TARGET_REFERENCE_BASE_WIDTH);
+    image.setAttribute('height', TARGET_REFERENCE_BASE_WIDTH);
     image.setAttribute('material', {
       shader: 'flat',
       color: '#ffffff',
-      opacity: 0.94,
+      opacity: initialOpacity,
       transparent: true,
       side: 'double'
     });
@@ -308,8 +345,8 @@ export function EditorView() {
     const fallback = document.createElement('a-entity');
     fallback.id = 'target-reference-fallback';
     fallback.append(
-      makeRefText('Imagen de referencia no disponible', 0.1, 1.45, '#e2e8f0'),
-      makeRefText('Crea el Target AR desde una imagen', -0.1, 1.35, '#94a3b8')
+      makeRefText('Imagen de referencia no disponible', 0.1, 0.94, '#e2e8f0'),
+      makeRefText('Crea el Target AR desde una imagen', -0.1, 0.86, '#94a3b8')
     );
 
     const caption = makeRefText('Referencia del Target · guía visual', -0.61, 1.45, '#7dd3fc');
@@ -1262,6 +1299,10 @@ export function EditorView() {
 
   unsubscribes.push(store.subscribe('showTargetReference', () => {
     applyTargetReferenceVisibility();
+  }));
+
+  unsubscribes.push(store.subscribe('targetReferenceOpacity', () => {
+    applyTargetReferenceOpacity();
   }));
 
   renderGizmoPanel();

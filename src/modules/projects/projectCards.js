@@ -343,6 +343,7 @@ const canvasToJpegBlob = (canvas, quality = 0.88) => new Promise((resolve) => {
 export const openTargetModal = (project, options = {}) => {
   const projectId = project.id;
   const onChanged = typeof options.onChanged === 'function' ? options.onChanged : null;
+  const hasOwnTarget = Boolean(project.target_src);
   let modal = null;
   let compiling = false;
   let selectedFile = null;
@@ -580,7 +581,7 @@ export const openTargetModal = (project, options = {}) => {
   generateBtn.disabled = true;
 
   modal = Modal({
-    title: 'Crear Target AR',
+    title: hasOwnTarget ? 'Cambiar Target AR' : 'Crear Target AR',
     content: wrapper,
     actions: [
       Button({
@@ -662,15 +663,19 @@ export function createProjectCard(project, options = {}) {
   shareBtn.title = `Generar QR y enlace del Player de ${project.name || 'este proyecto'}`;
   shareBtn.setAttribute('aria-label', `Compartir o generar QR de ${project.name || 'este proyecto'}`);
 
+  const hasOwnTarget = Boolean(project.target_src);
+  const targetLabel = hasOwnTarget ? 'Cambiar Target' : 'Crear Target AR';
   const targetBtn = Button({
     variant: 'outline',
     size: 'sm',
-    label: 'Crear Target AR',
+    label: targetLabel,
     className: 'card__target-btn',
     onClick: () => openTargetModal(project, { onChanged: refresh })
   });
-  targetBtn.title = `Generar un target .mind desde una imagen JPG/PNG para ${project.name || 'este proyecto'}`;
-  targetBtn.setAttribute('aria-label', `Crear Target AR de ${project.name || 'este proyecto'}`);
+  targetBtn.title = hasOwnTarget
+    ? `Generar y reemplazar el target .mind con una imagen JPG/PNG para ${project.name || 'este proyecto'}`
+    : `Generar un target .mind desde una imagen JPG/PNG para ${project.name || 'este proyecto'}`;
+  targetBtn.setAttribute('aria-label', `${targetLabel} de ${project.name || 'este proyecto'}`);
 
   const deleteBtn = Button({
     variant: 'ghost',
