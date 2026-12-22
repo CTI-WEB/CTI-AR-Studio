@@ -163,29 +163,30 @@ export function PlayerView() {
 
     const elements = Array.isArray(sceneData) ? sceneData : [];
 
-    // Videos del Player: el autoplay intenta iniciar con sonido (muted=false).
-    // Si el navegador bloquea el autoplay con audio, el video se reproduce
-    // silenciado y el botón de altavoz muestra el estado "Audio bloqueado".
-    // Al pulsar el botón se desbloquea el sonido (gesto de usuario).
+    // Videos del Player: se precargan (preload="auto") pero NO se reproducen
+    // al cargar. Solo avanzan cuando MindAR detecta el target:
+    //  - targetFound -> play() (reanuda desde el frame actual)
+    //  - targetLost  -> pause() (sin resetear currentTime)
+    // El audio empieza silenciado para evitar "audio fantasma" antes de que
+    // el usuario interactúe.
     const videoEls = [];
     let audioToggle = null;
-    // 'unmuted' = sonido activo (o intentando arrancar con sonido)
-    // 'muted'   = silenciado manualmente por el usuario
-    // 'blocked' = el navegador bloqueó el autoplay con sonido
-    let audioState = 'unmuted';
+    let audioEnabled = false;
+    let audioBlocked = false;
+    let targetVisible = false;
 
     const renderAudioToggle = () => {
       if (!audioToggle) return;
 
-      const blocked = audioState === 'blocked';
-      const unmuted = audioState === 'unmuted';
+      const blocked = audioBlocked && !audioEnabled;
+      const unmuted = audioEnabled;
 
       audioToggle.classList.toggle('is-unmuted', unmuted);
       audioToggle.classList.toggle('is-blocked', blocked);
       audioToggle.setAttribute('aria-pressed', unmuted ? 'true' : 'false');
 
       let label = 'Activar sonido de los videos';
-      if (blocked) label = 'Audio bloqueado. Activa el sonido de los videos';
+      if (blocked) label = 'Audio bloqueado. Pulsa para reintentar activar el sonido';
       else if (unmuted) label = 'Silenciar videos';
 
       audioToggle.setAttribute('aria-label', label);
@@ -195,7 +196,7 @@ export function PlayerView() {
       audioToggle.innerHTML = `${icon}<span class="player-audio-toggle__label" aria-hidden="true">Audio bloqueado</span>`;
     };
 
-    const playMuted = (video) => {
+    const playSilently = (video) => {
       video.muted = true;
       try {
         const playback = video.play();
@@ -205,99 +206,81 @@ export function PlayerView() {
       }
     };
 
-    const markAudioBlocked = () => {
-      if (disposed || audioState !== 'unmuted') return;
-      audioState = 'blocked';
-      // Si otro video ya estaba sonando, se silencia también para que el
-      // estado mostrado por el botón coincida con toda la escena.
-      videoEls.forEach((video) => { video.muted = true; });
-      renderAudioToggle();
-    };
+    const playVideo = (video) => {
+      if (disposed || !video || !targetVisible) return;
+      if (video.readyState < 2) return; // esperará a loadeddata
 
-    /**
-     * Intenta reproducir el video con sonido. Si el navegador bloquea el
-     * autoplay con audio (NotAllowedError), lo reproduce silenciado y
-     * marca el estado "Audio bloqueado".
-     */
-    const attemptUnmutedPlayback = async (video) => {
-      if (disposed || !video) return;
+      if (!audioEnabled) {
+        playSilently(video);
+        return;
+      }
 
       video.muted = false;
+      let playback;
       try {
-        await video.play();
-        if (!disposed && audioState !== 'unmuted') {
-          video.muted = true;
-        }
+        playback = video.play();
       } catch (error) {
-        if (disposed) return;
-        // AbortError: otra llamada a play() interrumpió esta; no es bloqueo.
+        playback = Promise.reject(error);
+      }
+      Promise.resolve(playback).catch((error) => {
+        if (disposed || !video) return;
         if (error && error.name === 'AbortError') return;
-        markAudioBlocked();
-        playMuted(video);
-      }
-    };
-
-    const playAccordingToAudioState = (video) => {
-      if (audioState === 'unmuted') {
-        attemptUnmutedPlayback(video);
-      } else {
-        playMuted(video);
-      }
-    };
-
-    const unmuteAllVideos = () => {
-      audioState = 'unmuted';
-      renderAudioToggle();
-
-      videoEls.forEach((video) => {
-        video.muted = false;
-        let playback;
-        try {
-          playback = video.play();
-        } catch (error) {
-          playback = Promise.reject(error);
-        }
-        Promise.resolve(playback).catch((error) => {
-          if (disposed) return;
-          if (error && error.name === 'AbortError') return;
-          // El navegador sigue bloqueando el audio: mantener silencio.
-          playMuted(video);
-          if (audioState === 'unmuted') {
-            audioState = 'blocked';
-            renderAudioToggle();
-          }
-        });
+        // El navegador bloqueó la reproducción con sonido: seguir silenciado.
+        video.muted = true;
+        audioEnabled = false;
+        audioBlocked = true;
+        renderAudioToggle();
+        playSilently(video);
       });
     };
 
-    const muteAllVideos = () => {
-      audioState = 'muted';
-      videoEls.forEach((video) => { video.muted = true; });
-      renderAudioToggle();
+    const syncVideoPlayback = () => {
+      videoEls.forEach((video) => {
+        if (targetVisible) {
+          playVideo(video);
+        } else {
+          try { video.pause(); } catch (error) { /* noop */ }
+        }
+      });
     };
+
+    const setAudioEnabled = (enabled) => {
+      audioEnabled = Boolean(enabled);
+      audioBlocked = false;
+      videoEls.forEach((video) => { video.muted = !audioEnabled; });
+      renderAudioToggle();
+      if (audioEnabled && targetVisible) syncVideoPlayback();
+    };
+
+    // MindAR emite targetFound / targetLost en el ancla mindar-image-target.
+    targetRoot.addEventListener('targetFound', () => {
+      if (disposed) return;
+      targetVisible = true;
+      syncVideoPlayback();
+    });
+
+    targetRoot.addEventListener('targetLost', () => {
+      if (disposed) return;
+      targetVisible = false;
+      syncVideoPlayback();
+    });
 
     if (elements.some((el) => el && el.type === 'video')) {
       audioToggle = createElement('button', {
         classNames: ['player-audio-toggle'],
         attributes: {
           type: 'button',
-          'aria-pressed': 'true',
-          'aria-label': 'Silenciar videos',
-          title: 'Silenciar videos'
+          'aria-pressed': 'false',
+          'aria-label': 'Activar sonido de los videos',
+          title: 'Activar sonido de los videos'
         }
       });
       audioToggle.addEventListener('click', (event) => {
         event.preventDefault();
         event.stopPropagation();
-        if (audioState === 'unmuted') {
-          muteAllVideos();
-        } else {
-          // Desde 'blocked' o 'muted': el click es un gesto de usuario que
-          // permite reproducir con sonido.
-          unmuteAllVideos();
-        }
+        setAudioEnabled(!audioEnabled);
       });
-      // Botón de altavoz siempre visible desde que se monta la escena.
+      // Botón de altavoz siempre visible; arranca en estado silenciado.
       renderAudioToggle();
       container.appendChild(audioToggle);
     }
@@ -363,9 +346,10 @@ export function PlayerView() {
           asset.setAttribute('playsinline', '');
           asset.setAttribute('webkit-playsinline', '');
           asset.setAttribute('preload', 'auto');
-          // Sin atributo muted: el primer intento de reproducción es con sonido.
-          asset.muted = false;
-          asset.defaultMuted = false;
+          // Silenciado y pausado desde el inicio: sin autoplay ni audio fantasma.
+          asset.setAttribute('muted', '');
+          asset.muted = true;
+          asset.defaultMuted = true;
           asset.playsInline = true;
           videoEls.push(asset);
         }
@@ -379,13 +363,15 @@ export function PlayerView() {
           if (el.type === 'video') {
             visual.setAttribute('width', el.width || 1.6);
             visual.setAttribute('height', el.height || 0.9);
-            playAccordingToAudioState(asset);
           } else {
             visual.setAttribute('width', el.width || 1);
             visual.setAttribute('height', el.height || 1);
           }
 
           applyMediaTextureTransform(visual, el, asset);
+
+          // La reproducción la gobierna el estado del target (targetFound/targetLost).
+          if (el.type === 'video') syncVideoPlayback();
         };
 
         const isVideo = el.type === 'video';
@@ -398,15 +384,6 @@ export function PlayerView() {
         } else {
           asset.addEventListener(isVideo ? 'loadeddata' : 'load', applyTexture, { once: true });
         }
-
-        // Desbloquear reproducción con un toque en móviles
-        entity.addEventListener('click', () => {
-          if (!isVideo) return;
-          // Un toque sobre el video también es un gesto de usuario: si el
-          // audio estaba bloqueado, intentar desbloquearlo.
-          if (audioState === 'blocked') unmuteAllVideos();
-          else playAccordingToAudioState(asset);
-        });
       }
 
       targetRoot.appendChild(entity);

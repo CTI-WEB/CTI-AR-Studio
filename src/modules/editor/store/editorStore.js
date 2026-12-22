@@ -168,6 +168,12 @@ export const editorActions = {
         loop: true,
         fitMode: 'stretch',
         cropZoom: 1,
+        // Máscara de forma y recorte manual (fracción 0..1 por borde)
+        mask: 'square',
+        cropTop: 0,
+        cropBottom: 0,
+        cropLeft: 0,
+        cropRight: 0,
         lockAspect: true
       };
     } else if (type === 'box') {

@@ -14,6 +14,11 @@ import {
   normalizeAnimation,
   createDefaultAnimation
 } from '@utils/animationConfig';
+import {
+  VIDEO_MASK_OPTIONS,
+  normalizeVideoCrop,
+  normalizeVideoMask
+} from '@utils/videoMasks';
 
 const TYPE_LABELS = {
   box: 'Cubo',
@@ -22,6 +27,20 @@ const TYPE_LABELS = {
   video: 'Video',
   lottie: 'Lottie',
   'model-3d': 'Modelo 3D'
+};
+
+// Icono SVG de una máscara predefinida (mismo trazado que usa el alphaMap).
+const createMaskIcon = (pathData) => {
+  const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  svg.setAttribute('viewBox', '0 0 100 100');
+  svg.setAttribute('aria-hidden', 'true');
+  svg.setAttribute('focusable', 'false');
+
+  const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+  path.setAttribute('d', pathData);
+  path.setAttribute('fill', 'currentColor');
+  svg.appendChild(path);
+  return svg;
 };
 
 export function ElementInspector() {
@@ -512,6 +531,170 @@ export function ElementInspector() {
       section.appendChild(cropField);
 
       contentDiv.appendChild(section);
+
+      // ---------------------------------------------------------------------
+      // Máscara de Video (solo elementos de tipo video)
+      // ---------------------------------------------------------------------
+      if (element.type === 'video') {
+        const maskSection = createSection('Máscara de Video');
+
+        maskSection.appendChild(createElement('p', {
+          classNames: ['inspector-hint', 'video-mask-hint'],
+          content: 'Elige una forma para la ventana del video o recorta manualmente cada borde. Se aplica en la textura WebGL del Editor y del Player (sin clip-path).'
+        }));
+
+        // Opción A: máscaras predefinidas SVG
+        const maskField = createElement('div', { classNames: ['inspector-field', 'video-mask-field'] });
+        maskField.appendChild(createElement('label', { content: 'Forma de la máscara' }));
+
+        const maskSelector = createElement('div', {
+          classNames: ['video-mask-selector'],
+          attributes: { role: 'group', 'aria-label': 'Forma de la máscara de video' }
+        });
+
+        let currentMask = normalizeVideoMask(element.mask);
+        const maskButtons = new Map();
+
+        const syncMaskButtons = () => {
+          maskButtons.forEach((button, value) => {
+            const active = value === currentMask;
+            button.classList.toggle('is-active', active);
+            button.setAttribute('aria-pressed', active ? 'true' : 'false');
+          });
+        };
+
+        VIDEO_MASK_OPTIONS.forEach((option) => {
+          const button = createElement('button', {
+            classNames: ['video-mask-option'],
+            attributes: {
+              type: 'button',
+              'data-mask': option.value,
+              'aria-pressed': 'false',
+              title: `Máscara ${option.label}`
+            }
+          });
+          button.append(
+            createMaskIcon(option.path),
+            createElement('span', {
+              classNames: ['video-mask-option__label'],
+              content: option.label
+            })
+          );
+          button.addEventListener('click', () => {
+            currentMask = option.value;
+            syncMaskButtons();
+            editorActions.updateElement(element.id, { mask: option.value });
+          });
+          maskButtons.set(option.value, button);
+          maskSelector.appendChild(button);
+        });
+
+        syncMaskButtons();
+        maskField.appendChild(maskSelector);
+        maskSection.appendChild(maskField);
+
+        // Opción B: recorte manual con cuatro sliders 0..1
+        const cropControlsWrap = createElement('div', { classNames: ['video-crop-controls'] });
+        cropControlsWrap.appendChild(createElement('span', {
+          classNames: ['video-crop-controls__title'],
+          content: 'Recorte manual (fracción 0–1)'
+        }));
+
+        const CROP_ROWS = [
+          { key: 'top', label: 'Superior (Top)' },
+          { key: 'bottom', label: 'Inferior (Bottom)' },
+          { key: 'left', label: 'Izquierdo (Left)' },
+          { key: 'right', label: 'Derecho (Right)' }
+        ];
+
+        let currentCrop = normalizeVideoCrop(element);
+        const cropControls = {};
+
+        const syncCropControls = () => {
+          CROP_ROWS.forEach(({ key }) => {
+            const control = cropControls[key];
+            if (!control) return;
+            const value = currentCrop[key];
+            control.input.value = String(value);
+            control.value.textContent = `${value.toFixed(2)} (${Math.round(value * 100)}%)`;
+          });
+        };
+
+        CROP_ROWS.forEach(({ key, label }) => {
+          const id = `video-crop-${key}`;
+          const row = createElement('div', { classNames: ['video-crop-control'] });
+          const head = createElement('div', { classNames: ['video-crop-control__head'] });
+          const labelEl = createElement('label', {
+            attributes: { for: id },
+            content: label
+          });
+          const valueEl = createElement('span', {
+            classNames: ['video-crop-control__value'],
+            attributes: { 'aria-hidden': 'true' }
+          });
+          head.append(labelEl, valueEl);
+
+          const input = createElement('input', {
+            classNames: ['video-crop-range'],
+            attributes: {
+              id,
+              type: 'range',
+              min: '0',
+              max: '1',
+              step: '0.01',
+              'aria-label': `Recorte ${label}`,
+              'data-crop': key
+            }
+          });
+
+          cropControls[key] = { input, value: valueEl };
+
+          input.addEventListener('input', () => {
+            const requested = { ...currentCrop, [key]: parseFloat(input.value) || 0 };
+            currentCrop = normalizeVideoCrop(requested);
+            syncCropControls();
+            editorActions.updateElement(element.id, {
+              cropTop: currentCrop.top,
+              cropBottom: currentCrop.bottom,
+              cropLeft: currentCrop.left,
+              cropRight: currentCrop.right
+            });
+          });
+
+          row.append(head, input);
+          cropControlsWrap.appendChild(row);
+        });
+
+        syncCropControls();
+        maskSection.appendChild(cropControlsWrap);
+
+        maskSection.appendChild(createElement('p', {
+          classNames: ['inspector-hint'],
+          content: '0 = sin recorte; 1 = recorta todo ese borde. Si Top + Bottom (o Left + Right) superan 0.98, se ajustan proporcionalmente. El recorte actúa sobre el área visible (después de “Modo de ajuste” y “Zoom”).'
+        }));
+
+        maskSection.appendChild(Button({
+          variant: 'outline',
+          size: 'sm',
+          label: 'Restablecer máscara y recorte',
+          className: 'inspector-button video-mask-reset',
+          onClick: () => {
+            currentMask = 'square';
+            currentCrop = { top: 0, bottom: 0, left: 0, right: 0 };
+            syncMaskButtons();
+            syncCropControls();
+            editorActions.updateElement(element.id, {
+              mask: 'square',
+              cropTop: 0,
+              cropBottom: 0,
+              cropLeft: 0,
+              cropRight: 0
+            });
+          }
+        }));
+
+        contentDiv.appendChild(maskSection);
+      }
 
       const resourceSection = createSection('Recurso');
 
