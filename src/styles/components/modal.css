@@ -344,3 +344,80 @@
   padding: 0 0.2em;
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
 }
+
+/* ============================================
+   Modal "Últimos escaneos" (Dashboard)
+   ============================================ */
+.scan-history-modal {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
+.scan-history-modal__summary {
+  font-size: var(--font-size-sm);
+  line-height: 1.5;
+  color: var(--text-secondary);
+}
+
+.scan-history-modal__summary strong {
+  color: var(--text-primary);
+  font-weight: 600;
+}
+
+.scan-history-modal__body {
+  min-height: 64px;
+}
+
+.scan-history-modal__list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  max-height: 280px;
+  margin: 0;
+  padding: 0;
+  overflow-y: auto;
+  list-style: none;
+}
+
+.scan-history-modal__item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  padding: var(--space-2) var(--space-3);
+  background: var(--bg-primary);
+  border: 1px solid var(--border-primary);
+  border-radius: var(--radius-md);
+  font-size: var(--font-size-sm);
+  color: var(--text-primary);
+}
+
+.scan-history-modal__date {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.scan-history-modal__country {
+  flex: 0 0 auto;
+  padding: 2px var(--space-2);
+  background: var(--bg-secondary);
+  border: 1px solid var(--border-primary);
+  border-radius: var(--radius-full);
+  font-size: var(--font-size-xs);
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  color: var(--text-secondary);
+}
+
+.scan-history-modal__status {
+  padding: var(--space-4) var(--space-2);
+  font-size: var(--font-size-sm);
+  line-height: 1.5;
+  text-align: center;
+  color: var(--text-tertiary);
+}
+
+.scan-history-modal__status--error {
+  color: var(--color-error);
+}

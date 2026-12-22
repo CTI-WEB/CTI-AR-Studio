@@ -90,3 +90,48 @@ body.player-mode .main__content {
 .player-status--error {
   color: #ffb4b4;
 }
+
+/* Botón flotante de sonido de los videos (esquina superior derecha) */
+.player-audio-toggle {
+  position: absolute;
+  top: max(var(--space-3), env(safe-area-inset-top));
+  right: max(var(--space-3), env(safe-area-inset-right));
+  z-index: 30;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  background: rgba(0, 0, 0, 0.55);
+  border: 1px solid rgba(255, 255, 255, 0.3);
+  border-radius: 50%;
+  color: #ffffff;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+  transition: background 0.2s ease, border-color 0.2s ease, transform 0.15s ease;
+}
+
+.player-audio-toggle[hidden] {
+  display: none;
+}
+
+.player-audio-toggle:active {
+  transform: scale(0.94);
+}
+
+.player-audio-toggle:focus-visible {
+  outline: 2px solid #ffffff;
+  outline-offset: 2px;
+}
+
+.player-audio-toggle.is-unmuted {
+  background: rgba(0, 64, 70, 0.85);
+  border-color: rgba(255, 255, 255, 0.75);
+}
+
+.player-audio-toggle svg {
+  display: block;
+  width: 22px;
+  height: 22px;
+}

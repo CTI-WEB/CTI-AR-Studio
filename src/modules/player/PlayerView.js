@@ -11,6 +11,11 @@ import {
   applyCssEffect,
   applyModelAnimation
 } from '@utils/arAnimations';
+import { trackProjectScan } from '@utils/scanAnalytics';
+
+// Iconos del botón de sonido de los videos del Player (SVG en línea).
+const AUDIO_ICON_MUTED = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M11 5 6 9H3v6h3l5 4V5z"/><line x1="22" y1="9" x2="16" y2="15"/><line x1="16" y1="9" x2="22" y2="15"/></svg>';
+const AUDIO_ICON_ON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M11 5 6 9H3v6h3l5 4V5z"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14"/></svg>';
 
 // Target de ejemplo para proyectos que todavía no tienen uno propio
 const DEFAULT_TARGET_SRC = 'https://raw.githubusercontent.com/hiukim/mind-ar-js/master/examples/image-tracking/assets/card-example/card.mind';
@@ -158,6 +163,58 @@ export function PlayerView() {
 
     const elements = Array.isArray(sceneData) ? sceneData : [];
 
+    // Videos del Player: empiezan silenciados para que el navegador permita
+    // el autoplay. El botón de altavoz (esquina superior derecha) activa o
+    // desactiva el sonido de todos los videos de la escena.
+    const videoEls = [];
+    let videosMuted = true;
+    let audioToggle = null;
+
+    const setVideosMuted = (muted) => {
+      videosMuted = muted;
+      videoEls.forEach((video) => {
+        video.muted = muted;
+        if (!muted) {
+          const playback = video.play();
+          if (playback && typeof playback.catch === 'function') playback.catch(() => {});
+        }
+      });
+      if (!audioToggle) return;
+      audioToggle.classList.toggle('is-unmuted', !muted);
+      audioToggle.setAttribute('aria-pressed', muted ? 'false' : 'true');
+      const label = muted ? 'Activar sonido de los videos' : 'Silenciar videos';
+      audioToggle.setAttribute('aria-label', label);
+      audioToggle.title = label;
+      audioToggle.innerHTML = muted ? AUDIO_ICON_MUTED : AUDIO_ICON_ON;
+    };
+
+    if (elements.some((el) => el && el.type === 'video')) {
+      audioToggle = createElement('button', {
+        classNames: ['player-audio-toggle'],
+        attributes: {
+          type: 'button',
+          hidden: '',
+          'aria-pressed': 'false',
+          'aria-label': 'Activar sonido de los videos',
+          title: 'Activar sonido de los videos'
+        }
+      });
+      audioToggle.innerHTML = AUDIO_ICON_MUTED;
+      audioToggle.addEventListener('click', (event) => {
+        event.preventDefault();
+        event.stopPropagation();
+        setVideosMuted(!videosMuted);
+      });
+      container.appendChild(audioToggle);
+
+      // Visible cuando la escena ya está montada (no tapa el overlay de carga).
+      const revealAudioToggle = () => {
+        if (audioToggle) audioToggle.hidden = false;
+      };
+      if (scene.hasLoaded) revealAudioToggle();
+      else scene.addEventListener('loaded', revealAudioToggle, { once: true });
+    }
+
     elements.forEach(el => {
       // Raíz del elemento: transformación base (store). Las animaciones se
       // montan en capas hijas para no pelear con la posición/rotación/escala.
@@ -222,6 +279,7 @@ export function PlayerView() {
           asset.setAttribute('preload', 'auto');
           asset.muted = true;
           asset.playsInline = true;
+          videoEls.push(asset);
         }
 
         asset.setAttribute('src', el.src);
@@ -273,6 +331,10 @@ export function PlayerView() {
         project.scene_data,
         project.target_src || DEFAULT_TARGET_SRC
       );
+
+      // Analíticas: cuenta el escaneo con debounce por sesión. No bloquea ni
+      // interrumpe la experiencia (los errores se gestionan dentro).
+      trackProjectScan(projectId);
     } catch (error) {
       if (disposed) return;
       console.error('Error cargando la experiencia AR:', error);

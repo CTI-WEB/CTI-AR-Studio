@@ -61,6 +61,43 @@
   gap: var(--space-2);
 }
 
+/* Contador de escaneos (botón que abre el historial de los últimos 10) */
+.card__scans {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  align-self: flex-start;
+  margin-top: var(--space-2);
+  padding: var(--space-1) var(--space-3);
+  background: var(--bg-primary);
+  border: 1px solid var(--border-primary);
+  border-radius: var(--radius-full);
+  color: var(--text-secondary);
+  font: inherit;
+  font-size: var(--font-size-sm);
+  font-weight: 500;
+  line-height: 1.4;
+  cursor: pointer;
+  transition: border-color 0.2s ease, color 0.2s ease, background 0.2s ease;
+}
+
+.card__scans:hover,
+.card__scans:focus-visible {
+  border-color: var(--color-primary);
+  color: var(--text-primary);
+  background: var(--bg-secondary);
+}
+
+.card__scans:focus-visible {
+  outline: 2px solid var(--color-primary);
+  outline-offset: 2px;
+}
+
+.card__scans-icon {
+  font-size: 0.95em;
+  line-height: 1;
+}
+
 /* ============================================
    Sección de proyectos del Dashboard
    ============================================ */

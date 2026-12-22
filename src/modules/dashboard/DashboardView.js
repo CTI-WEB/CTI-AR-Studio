@@ -10,6 +10,7 @@ import {
   deleteProject,
   updateProjectTarget,
   uploadTargetFile,
+  listProjectScans,
   isSupabaseConfigured
 } from '@core/database';
 import {
@@ -29,6 +30,29 @@ const formatDate = (value) => {
     month: 'short',
     year: 'numeric'
   });
+};
+
+const formatScanDateTime = (value) => {
+  if (!value) return 'Fecha desconocida';
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return 'Fecha desconocida';
+  return date.toLocaleString('es-ES', {
+    day: '2-digit',
+    month: 'short',
+    year: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit'
+  });
+};
+
+const formatScanCount = (value) => {
+  const count = Math.max(0, Number(value) || 0);
+  return `${count.toLocaleString('es-ES')} ${count === 1 ? 'escaneo' : 'escaneos'}`;
+};
+
+const normalizeScanCountry = (value) => {
+  const code = String(value || '').trim().toUpperCase();
+  return /^[A-Z]{2}$/.test(code) ? code : null;
 };
 
 const buildPlayerUrl = (projectId) => {
@@ -289,6 +313,92 @@ export function DashboardView() {
         canvas
       );
     });
+  };
+
+  // Modal con los últimos 10 escaneos de un proyecto (tabla project_analytics).
+  const openScansModal = (project) => {
+    const scans = Math.max(0, Number(project.scan_count) || 0);
+    let closed = false;
+    let modal = null;
+
+    const closeModal = () => {
+      closed = true;
+      if (modal && modal.parentNode) modal.parentNode.removeChild(modal);
+      modal = null;
+    };
+
+    const wrapper = createElement('div', { classNames: ['scan-history-modal'] });
+
+    const summary = createElement('p', { classNames: ['scan-history-modal__summary'] });
+    summary.append(
+      document.createTextNode('Total acumulado: '),
+      createElement('strong', { content: formatScanCount(scans) }),
+      document.createTextNode(` en "${project.name || 'este proyecto'}". Aquí tienes los últimos 10 escaneos.`)
+    );
+    wrapper.appendChild(summary);
+
+    const body = createElement('div', { classNames: ['scan-history-modal__body'] });
+    body.appendChild(createElement('p', {
+      classNames: ['scan-history-modal__status'],
+      attributes: { 'aria-live': 'polite' },
+      content: 'Cargando últimos escaneos...'
+    }));
+    wrapper.appendChild(body);
+
+    modal = Modal({
+      title: 'Últimos escaneos',
+      content: wrapper,
+      actions: [
+        Button({ variant: 'primary', label: 'Cerrar', onClick: closeModal })
+      ],
+      onClose: closeModal
+    });
+    document.body.appendChild(modal);
+
+    listProjectScans(project.id, 10)
+      .then((rows) => {
+        if (closed) return;
+        body.innerHTML = '';
+
+        if (!rows.length) {
+          body.appendChild(createElement('p', {
+            classNames: ['scan-history-modal__status'],
+            content: scans > 0
+              ? 'No hay registros detallados todavía. Los nuevos escaneos aparecerán aquí.'
+              : 'Todavía no hay escaneos registrados para este proyecto. Comparte su QR o enlace para empezar a medir.'
+          }));
+          return;
+        }
+
+        const list = createElement('ol', { classNames: ['scan-history-modal__list'] });
+        rows.forEach((row) => {
+          const item = createElement('li', { classNames: ['scan-history-modal__item'] });
+          item.appendChild(createElement('span', {
+            classNames: ['scan-history-modal__date'],
+            content: formatScanDateTime(row.scanned_at)
+          }));
+
+          const country = normalizeScanCountry(row.country_code);
+          if (country) {
+            item.appendChild(createElement('span', {
+              classNames: ['scan-history-modal__country'],
+              attributes: { title: `País detectado: ${country}` },
+              content: country
+            }));
+          }
+          list.appendChild(item);
+        });
+        body.appendChild(list);
+      })
+      .catch((error) => {
+        if (closed) return;
+        console.error('Error cargando los escaneos del proyecto:', error);
+        body.innerHTML = '';
+        body.appendChild(createElement('p', {
+          classNames: ['scan-history-modal__status', 'scan-history-modal__status--error'],
+          content: 'No se pudieron cargar los escaneos. Ejecuta supabase/add_analytics.sql en Supabase y revisa tu conexión.'
+        }));
+      });
   };
 
   // Modal para generar un Target AR (.mind) desde una imagen JPG/PNG.
@@ -560,6 +670,31 @@ export function DashboardView() {
         classNames: ['card__meta'],
         content: `Creado: ${formatDate(project.created_at)} · ${project.target_src ? 'Target propio' : 'Target de ejemplo'}`
       }));
+
+      const scanCount = Math.max(0, Number(project.scan_count) || 0);
+      const scanLabel = formatScanCount(scanCount);
+      const scansBtn = createElement('button', {
+        classNames: ['card__scans'],
+        attributes: {
+          type: 'button',
+          'aria-label': `Ver últimos escaneos de ${project.name || 'este proyecto'}: ${scanLabel}`,
+          title: 'Ver los últimos 10 escaneos'
+        }
+      });
+      scansBtn.append(
+        createElement('span', {
+          classNames: ['card__scans-icon'],
+          attributes: { 'aria-hidden': 'true' },
+          content: '👁️'
+        }),
+        document.createTextNode(' '),
+        createElement('span', {
+          classNames: ['card__scans-label'],
+          content: scanLabel
+        })
+      );
+      scansBtn.addEventListener('click', () => openScansModal(project));
+      body.appendChild(scansBtn);
 
       const actions = createElement('div', { classNames: ['card__actions'] });
 

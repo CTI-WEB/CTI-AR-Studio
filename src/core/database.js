@@ -13,7 +13,7 @@ export const supabase = isSupabaseConfigured
   ? createClient(supabaseUrl, supabaseAnonKey)
   : null;
 
-const TABLES = { projects: 'projects' };
+const TABLES = { projects: 'projects', analytics: 'project_analytics' };
 const TARGET_BUCKET = 'ar-targets';
 const ASSET_BUCKET = 'ar-assets';
 
@@ -50,6 +50,19 @@ function isBucketMissingError(error) {
   return code === 'nosuchbucket'
     || message.includes('bucket not found')
     || message.includes('nosuchbucket');
+}
+
+// PostgREST devuelve PGRST202 cuando la función RPC aún no está en su caché
+// de esquema; PostgreSQL usa 42883 si la función no existe.
+function isMissingFunctionError(error) {
+  const code = String(error && error.code || '').toUpperCase();
+  const message = String(error && (error.message || error.details || error.hint) || '').toLowerCase();
+
+  return code === 'PGRST202'
+    || code === '42883'
+    || code === '404'
+    || message.includes('could not find the function')
+    || message.includes('record_project_scan');
 }
 
 async function uploadToStorage(bucket, file, projectId) {
@@ -231,4 +244,80 @@ export async function uploadAssetFile(file, projectId) {
 
     return uploadToStorage(TARGET_BUCKET, file, projectId);
   }
+}
+
+/**
+ * Registra un escaneo del Player: incrementa projects.scan_count y añade una
+ * fila a project_analytics. Usa la función SQL atómica `record_project_scan`
+ * (recomendado, requiere supabase/add_analytics.sql) y, si todavía no existe,
+ * hace un fallback con update + insert directos.
+ *
+ * @param {string} projectId UUID del proyecto
+ * @param {string|null} countryCode Código ISO-3166 alfa-2 (p. ej. "ES") o null
+ * @returns {Promise<number|null>} Nuevo total de escaneos (null si el proyecto no existe)
+ */
+export async function recordProjectScan(projectId, countryCode = null) {
+  if (!projectId) throw new Error('Falta el ID del proyecto para registrar el escaneo.');
+
+  const client = getClient();
+  const country = typeof countryCode === 'string' && /^[A-Za-z]{2}$/.test(countryCode)
+    ? countryCode.toUpperCase()
+    : null;
+
+  const { data, error } = await client.rpc('record_project_scan', {
+    p_project_id: projectId,
+    p_country_code: country
+  });
+
+  if (!error) return data;
+  if (!isMissingFunctionError(error)) throw error;
+
+  // Fallback sin función SQL (menos estricto con peticiones concurrentes).
+  const { data: current, error: readError } = await client
+    .from(TABLES.projects)
+    .select('scan_count')
+    .eq('id', projectId)
+    .maybeSingle();
+
+  if (readError) throw readError;
+  if (!current) return null;
+
+  const nextCount = (Number(current.scan_count) || 0) + 1;
+
+  const { error: updateError } = await client
+    .from(TABLES.projects)
+    .update({ scan_count: nextCount })
+    .eq('id', projectId);
+
+  if (updateError) throw updateError;
+
+  const { error: analyticsError } = await client
+    .from(TABLES.analytics)
+    .insert({ project_id: projectId, country_code: country });
+
+  if (analyticsError) throw analyticsError;
+
+  return nextCount;
+}
+
+/**
+ * Devuelve los últimos escaneos registrados de un proyecto, del más reciente
+ * al más antiguo.
+ *
+ * @param {string} projectId UUID del proyecto
+ * @param {number} [limit=10] Número máximo de registros
+ * @returns {Promise<Array<{ id: string, scanned_at: string, country_code: string|null }>>}
+ */
+export async function listProjectScans(projectId, limit = 10) {
+  const safeLimit = Math.max(1, Math.min(100, Number(limit) || 10));
+
+  const { data, error } = await getClient()
+    .from(TABLES.analytics)
+    .select('id, scanned_at, country_code')
+    .eq('project_id', projectId)
+    .order('scanned_at', { ascending: false })
+    .limit(safeLimit);
+
+  if (error) throw error;
+  return data ?? [];
 }
