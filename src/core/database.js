@@ -17,6 +17,9 @@ export const supabase = isSupabaseConfigured
 const TABLES = { projects: 'projects', analytics: 'project_analytics' };
 const TARGET_BUCKET = 'ar-targets';
 const ASSET_BUCKET = 'ar-assets';
+const STORAGE_BUCKETS = [ASSET_BUCKET, TARGET_BUCKET];
+// Tamaño de página de storage.list (Supabase devuelve 100 por defecto).
+const STORAGE_LIST_PAGE_SIZE = 100;
 
 const MIME_BY_EXTENSION = {
   png: 'image/png',
@@ -147,6 +150,29 @@ export async function saveProjectScene(id, sceneData) {
 }
 
 /**
+ * Guarda la configuración de marca del proyecto (columnas brand_name y
+ * brand_logo_url de la tabla projects).
+ * @param {string} id UUID del proyecto
+ * @param {{ brandName?: string, brandLogoUrl?: string }} branding
+ */
+export async function saveProjectBranding(id, { brandName = '', brandLogoUrl = '' } = {}) {
+  const name = typeof brandName === 'string' ? brandName.trim() : '';
+  const logoUrl = typeof brandLogoUrl === 'string' ? brandLogoUrl.trim() : '';
+
+  // Sin .select(): UPDATE directo por las mismas razones que saveProjectScene.
+  const { error } = await getClient()
+    .from(TABLES.projects)
+    .update({
+      brand_name: name || null,
+      brand_logo_url: logoUrl || null,
+      updated_at: new Date().toISOString()
+    })
+    .eq('id', id);
+
+  if (error) throw error;
+}
+
+/**
  * Lista todos los proyectos, del más reciente al más antiguo.
  * @returns {Promise<Array>}
  */
@@ -158,6 +184,106 @@ export async function listProjects() {
 
   if (error) throw error;
   return data ?? [];
+}
+
+/**
+ * Recorre recursivamente todas las carpetas de un bucket y suma el tamaño
+ * (metadata.size) de sus archivos. Las carpetas de Supabase Storage llegan
+ * con `id: null`; los archivos siempre tienen id y metadata.
+ *
+ * @param {object} client Cliente de Supabase
+ * @param {string} bucket Nombre del bucket
+ * @returns {Promise<number>} Bytes usados en el bucket
+ */
+async function getBucketUsage(client, bucket) {
+  const pendingFolders = [''];
+  const visitedFolders = new Set();
+  let totalBytes = 0;
+
+  while (pendingFolders.length > 0) {
+    const folder = pendingFolders.shift();
+    if (visitedFolders.has(folder)) continue;
+    visitedFolders.add(folder);
+
+    let offset = 0;
+
+    while (true) {
+      const { data, error } = await client.storage
+        .from(bucket)
+        .list(folder, {
+          limit: STORAGE_LIST_PAGE_SIZE,
+          offset,
+          sortBy: { column: 'name', order: 'asc' }
+        });
+
+      if (error) throw error;
+
+      const entries = Array.isArray(data) ? data : [];
+
+      entries.forEach((entry) => {
+        if (!entry || !entry.name) return;
+
+        // Archivo marcador que Supabase crea en carpetas vacías.
+        if (entry.name === '.emptyFolderPlaceholder') return;
+
+        const childPath = folder ? `${folder}/${entry.name}` : entry.name;
+
+        // Las carpetas no tienen id ni metadata: se listan más adelante.
+        if (entry.id == null) {
+          pendingFolders.push(childPath);
+          return;
+        }
+
+        const size = Number(entry.metadata && entry.metadata.size);
+        if (Number.isFinite(size) && size > 0) totalBytes += size;
+      });
+
+      if (entries.length < STORAGE_LIST_PAGE_SIZE) break;
+      offset += entries.length;
+    }
+  }
+
+  return totalBytes;
+}
+
+/**
+ * Calcula el almacenamiento total usado en los buckets de la aplicación
+ * (ar-assets y ar-targets). Suma metadata.size de todos los archivos,
+ * recorriendo las carpetas por proyecto. Si un bucket todavía no existe se
+ * cuenta como 0 bytes.
+ *
+ * @returns {Promise<number>} Total de bytes usados
+ */
+export async function getStorageUsage() {
+  const client = getClient();
+
+  const bucketTotals = await Promise.all(
+    STORAGE_BUCKETS.map(async (bucket) => {
+      try {
+        return await getBucketUsage(client, bucket);
+      } catch (error) {
+        if (isBucketMissingError(error)) return 0;
+        throw error;
+      }
+    })
+  );
+
+  return bucketTotals.reduce((total, bytes) => total + bytes, 0);
+}
+
+/**
+ * Cuenta las filas de la tabla projects sin descargar los registros
+ * (head: true solo solicita el contador exacto).
+ *
+ * @returns {Promise<number>}
+ */
+export async function getProjectCount() {
+  const { count, error } = await getClient()
+    .from(TABLES.projects)
+    .select('*', { count: 'exact', head: true });
+
+  if (error) throw error;
+  return Math.max(0, Number(count) || 0);
 }
 
 /**

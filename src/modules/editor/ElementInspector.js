@@ -15,6 +15,7 @@ import {
   createDefaultAnimation
 } from '@utils/animationConfig';
 import {
+  VIDEO_CROP_MAX_TOTAL,
   VIDEO_MASK_OPTIONS,
   normalizeVideoCrop,
   normalizeVideoMask
@@ -27,6 +28,16 @@ const TYPE_LABELS = {
   video: 'Video',
   lottie: 'Lottie',
   'model-3d': 'Modelo 3D'
+};
+
+// Indicador visual por tipo junto al nombre del elemento en la lista.
+const TYPE_ICONS = {
+  box: '📦',
+  text: '📝',
+  image: '🖼️',
+  video: '📹',
+  lottie: '✨',
+  'model-3d': '🧊'
 };
 
 // Icono SVG de una máscara predefinida (mismo trazado que usa el alphaMap).
@@ -45,16 +56,17 @@ const createMaskIcon = (pathData) => {
 
 export function ElementInspector() {
   const container = createElement('div', {
-    classNames: ['inspector-panel'],
-    attributes: {
-      style: 'width: 300px; background: var(--bg-secondary); border-left: 1px solid var(--border-primary); padding: var(--space-4); overflow-y: auto;'
-    }
+    classNames: ['inspector-panel']
   });
 
   container.appendChild(createElement('h3', {
-    content: 'Propiedades',
-    attributes: { style: 'margin-bottom: var(--space-4); color: var(--text-primary);' }
+    content: 'Propiedades'
   }));
+
+  // Lista permanente de elementos: siempre en la parte superior del inspector,
+  // antes de cualquier propiedad específica del elemento seleccionado.
+  const listContainer = createElement('div', { classNames: ['inspector-list'] });
+  container.appendChild(listContainer);
 
   // Interruptor de Modo Preview (mismo estado que el botón de la toolbar)
   const previewRow = createElement('label', {
@@ -141,10 +153,142 @@ export function ElementInspector() {
   referenceOpacityField.append(referenceOpacityHeader, referenceOpacityInput);
   container.append(referenceRow, referenceOpacityField, referenceHint);
 
-  const listContainer = createElement('div', { classNames: ['inspector-list'] });
-  container.appendChild(listContainer);
+  // Configuración general del proyecto: marca visible en el Splash del Player.
+  const generalSection = createElement('div', {
+    classNames: ['inspector-section', 'inspector-general'],
+    attributes: { id: 'inspector-general' }
+  });
+  generalSection.appendChild(createElement('div', {
+    classNames: ['inspector-section__title'],
+    content: 'Configuración General'
+  }));
 
-  const contentDiv = createElement('div', { id: 'inspector-content' });
+  const brandNameField = createElement('div', { classNames: ['inspector-field'] });
+  brandNameField.appendChild(createElement('label', {
+    attributes: { for: 'project-brand-name' },
+    content: 'Nombre de Marca'
+  }));
+  const brandNameInput = createElement('input', {
+    attributes: {
+      id: 'project-brand-name',
+      type: 'text',
+      value: store.get('brandName') || '',
+      placeholder: 'CTI AR Studio',
+      maxlength: '80',
+      autocomplete: 'off'
+    }
+  });
+  brandNameInput.addEventListener('input', () => {
+    editorActions.setBrandName(brandNameInput.value);
+  });
+  brandNameField.appendChild(brandNameInput);
+  generalSection.appendChild(brandNameField);
+
+  const brandLogoField = createElement('div', {
+    classNames: ['inspector-field', 'inspector-brand-field']
+  });
+  brandLogoField.appendChild(createElement('label', {
+    attributes: { for: 'project-brand-logo' },
+    content: 'Logo de Marca'
+  }));
+
+  const brandLogoPreviewWrap = createElement('div', {
+    classNames: ['inspector-brand-preview']
+  });
+  const brandLogoPreview = createElement('img', {
+    classNames: ['inspector-brand-logo'],
+    attributes: { alt: 'Vista previa del logo de marca' }
+  });
+  brandLogoPreviewWrap.appendChild(brandLogoPreview);
+
+  const syncBrandLogo = (value) => {
+    const url = typeof value === 'string' ? value.trim() : '';
+    if (url) {
+      brandLogoPreview.src = url;
+      brandLogoPreviewWrap.hidden = false;
+      brandLogoPreview.hidden = false;
+    } else {
+      brandLogoPreview.removeAttribute('src');
+      brandLogoPreviewWrap.hidden = true;
+      brandLogoPreview.hidden = true;
+    }
+  };
+  brandLogoPreview.addEventListener('error', () => {
+    brandLogoPreviewWrap.hidden = true;
+  });
+  syncBrandLogo(store.get('brandLogoUrl'));
+
+  const brandLogoInput = createElement('input', {
+    classNames: ['inspector-file'],
+    attributes: {
+      id: 'project-brand-logo',
+      type: 'file',
+      accept: 'image/png,image/jpeg,image/webp,image/gif,image/svg+xml,image/avif'
+    }
+  });
+  const brandUploadBtn = Button({
+    variant: 'primary',
+    size: 'sm',
+    label: 'Subir logo',
+    className: 'inspector-button inspector-brand-upload',
+    onClick: () => brandLogoInput.click()
+  });
+  const brandUploadStatus = createElement('p', {
+    classNames: ['inspector-hint'],
+    content: 'PNG, JPG, WebP o SVG. Se muestra en la pantalla de bienvenida del Player.'
+  });
+
+  brandLogoInput.addEventListener('change', async () => {
+    const file = brandLogoInput.files && brandLogoInput.files[0];
+    if (!file) return;
+
+    const isImage = String(file.type || '').toLowerCase().startsWith('image/')
+      || /\.(png|jpe?g|gif|webp|avif|svg)$/i.test(file.name);
+    if (!isImage) {
+      brandUploadStatus.textContent = 'Selecciona un archivo de imagen (PNG, JPG, WebP, GIF, AVIF o SVG).';
+      brandLogoInput.value = '';
+      return;
+    }
+
+    const projectId = store.get('currentProjectId') || getProjectIdFromUrl();
+    if (!projectId) {
+      window.alert('Abre un proyecto desde el Dashboard para poder subir el logo de marca.');
+      brandLogoInput.value = '';
+      return;
+    }
+
+    const originalLabel = brandUploadBtn.textContent;
+    brandUploadBtn.disabled = true;
+    brandUploadBtn.textContent = 'Subiendo...';
+    brandUploadStatus.textContent = `Subiendo ${file.name}...`;
+
+    try {
+      const url = await uploadAssetFile(file, projectId);
+      editorActions.setBrandLogoUrl(url);
+      syncBrandLogo(url);
+      brandUploadStatus.textContent = 'Logo subido y guardado. Se verá en el Splash del Player.';
+    } catch (error) {
+      console.error('Error subiendo el logo de marca:', error);
+      const detail = error && error.message ? ` (${error.message})` : '';
+      brandUploadStatus.textContent = `No se pudo subir el logo${detail}. Revisa Supabase → Storage.`;
+      window.alert(
+        `No se pudo subir el logo${detail}.\n\n` +
+        'Comprueba en Supabase → Storage que exista el bucket "ar-assets" y sus políticas.'
+      );
+    } finally {
+      brandUploadBtn.disabled = false;
+      brandUploadBtn.textContent = originalLabel;
+      brandLogoInput.value = '';
+    }
+  });
+
+  brandLogoField.append(brandLogoPreviewWrap, brandUploadBtn, brandLogoInput, brandUploadStatus);
+  generalSection.appendChild(brandLogoField);
+  container.appendChild(generalSection);
+
+  const contentDiv = createElement('div', {
+    attributes: { id: 'inspector-content' }
+  });
   container.appendChild(contentDiv);
 
   const getElements = () => store.get('editorElements') || [];
@@ -283,12 +427,24 @@ export function ElementInspector() {
     elements.forEach(el => {
       const row = createElement('div', { classNames: ['inspector-item-row'] });
 
+      const isActive = String(el.id) === String(selectedId);
       const item = createElement('button', {
-        classNames: ['inspector-item', String(el.id) === String(selectedId) ? 'is-active' : ''],
-        attributes: { type: 'button' }
+        classNames: ['inspector-item', isActive ? 'is-active' : ''],
+        attributes: {
+          type: 'button',
+          'data-element-id': String(el.id),
+          'data-element-type': el.type,
+          'aria-pressed': isActive ? 'true' : 'false',
+          title: `Seleccionar ${elementLabel(el)}`
+        }
       });
 
       item.appendChild(createThumb(el));
+      item.appendChild(createElement('span', {
+        classNames: ['inspector-item__icon'],
+        content: TYPE_ICONS[el.type] || '🔹',
+        attributes: { 'aria-hidden': 'true' }
+      }));
       item.appendChild(createElement('span', {
         classNames: ['inspector-item__label'],
         content: elementLabel(el)
@@ -492,26 +648,34 @@ export function ElementInspector() {
       const fitField = createElement('div', { classNames: ['inspector-field'] });
       fitField.appendChild(createElement('label', { content: 'Modo de ajuste' }));
 
-      const fitSelect = createElement('select');
-      [
-        ['stretch', 'Estirar a la geometría'],
-        ['cover', 'Recortar (cover)']
-      ].forEach(([value, label]) => {
-        fitSelect.appendChild(createElement('option', {
-          attributes: { value },
-          content: label
+      if (element.type === 'video') {
+        // Pure Crop / Cover Mode: el video siempre cubre el plano sin deformarse.
+        fitField.appendChild(createElement('p', {
+          classNames: ['inspector-hint', 'video-fit-mode'],
+          content: 'Cubrir (cover) · mantiene siempre la proporción original. El video nunca se estira.'
         }));
-      });
-      fitSelect.value = element.fitMode || 'stretch';
-      fitSelect.addEventListener('change', () => {
-        editorActions.updateElement(element.id, { fitMode: fitSelect.value });
-      });
-      fitField.appendChild(fitSelect);
+      } else {
+        const fitSelect = createElement('select');
+        [
+          ['stretch', 'Estirar a la geometría'],
+          ['cover', 'Recortar (cover)']
+        ].forEach(([value, label]) => {
+          fitSelect.appendChild(createElement('option', {
+            attributes: { value },
+            content: label
+          }));
+        });
+        fitSelect.value = element.fitMode || 'stretch';
+        fitSelect.addEventListener('change', () => {
+          editorActions.updateElement(element.id, { fitMode: fitSelect.value });
+        });
+        fitField.appendChild(fitSelect);
+      }
       section.appendChild(fitField);
 
       const cropField = createElement('div', { classNames: ['inspector-field'] });
       const cropLabel = createElement('label', {
-        content: `Zoom de recorte: ${(Number(element.cropZoom) || 1).toFixed(2)}x`
+        content: `Zoom de recorte${element.type === 'video' ? ' (uniforme)' : ''}: ${(Number(element.cropZoom) || 1).toFixed(2)}x`
       });
       const cropRange = createElement('input', {
         attributes: {
@@ -524,7 +688,7 @@ export function ElementInspector() {
       });
       cropRange.addEventListener('input', () => {
         const zoom = parseFloat(cropRange.value) || 1;
-        cropLabel.textContent = `Zoom de recorte: ${zoom.toFixed(2)}x`;
+        cropLabel.textContent = `Zoom de recorte${element.type === 'video' ? ' (uniforme)' : ''}: ${zoom.toFixed(2)}x`;
         editorActions.updateElement(element.id, { cropZoom: zoom });
       });
       cropField.append(cropLabel, cropRange);
@@ -607,6 +771,19 @@ export function ElementInspector() {
           { key: 'right', label: 'Derecho (Right)' }
         ];
 
+        const OPPOSITE_CROP = {
+          top: 'bottom',
+          bottom: 'top',
+          left: 'right',
+          right: 'left'
+        };
+        // Redondeo a centésimas hacia abajo para no superar nunca el máximo.
+        const floorCropStep = (value) => Math.floor(value * 100 + 1e-6) / 100;
+        const getCropMax = (key) => Math.max(
+          0,
+          floorCropStep(VIDEO_CROP_MAX_TOTAL - currentCrop[OPPOSITE_CROP[key]])
+        );
+
         let currentCrop = normalizeVideoCrop(element);
         const cropControls = {};
 
@@ -614,8 +791,16 @@ export function ElementInspector() {
           CROP_ROWS.forEach(({ key }) => {
             const control = cropControls[key];
             if (!control) return;
-            const value = currentCrop[key];
+
+            // El máximo de cada borde depende del borde opuesto: Top + Bottom
+            // (y Left + Right) nunca pueden superar VIDEO_CROP_MAX_TOTAL.
+            const max = getCropMax(key);
+            const value = Math.min(currentCrop[key], max);
+            currentCrop[key] = value;
+
+            control.input.max = max.toFixed(2);
             control.input.value = String(value);
+            control.input.title = `Máximo ${max.toFixed(2)} (la suma con ${OPPOSITE_CROP[key]} no puede superar ${VIDEO_CROP_MAX_TOTAL})`;
             control.value.textContent = `${value.toFixed(2)} (${Math.round(value * 100)}%)`;
           });
         };
@@ -650,7 +835,14 @@ export function ElementInspector() {
           cropControls[key] = { input, value: valueEl };
 
           input.addEventListener('input', () => {
-            const requested = { ...currentCrop, [key]: parseFloat(input.value) || 0 };
+            const requestedValue = parseFloat(input.value);
+            const requested = {
+              ...currentCrop,
+              [key]: Math.min(
+                Number.isFinite(requestedValue) ? requestedValue : 0,
+                getCropMax(key)
+              )
+            };
             currentCrop = normalizeVideoCrop(requested);
             syncCropControls();
             editorActions.updateElement(element.id, {
@@ -670,7 +862,7 @@ export function ElementInspector() {
 
         maskSection.appendChild(createElement('p', {
           classNames: ['inspector-hint'],
-          content: '0 = sin recorte; 1 = recorta todo ese borde. Si Top + Bottom (o Left + Right) superan 0.98, se ajustan proporcionalmente. El recorte actúa sobre el área visible (después de “Modo de ajuste” y “Zoom”).'
+          content: '0 = sin recorte; 1 = oculta todo ese borde. El máximo de cada slider se limita según el borde opuesto: Top + Bottom (o Left + Right) nunca superan 0.98. El video mantiene siempre su proporción: el recorte hace zoom uniforme y paneo sobre el encuadre “cover”, sin estirarlo.'
         }));
 
         maskSection.appendChild(Button({
@@ -1377,6 +1569,14 @@ export function ElementInspector() {
       const opacity = clampTargetReferenceOpacity(value);
       referenceOpacityInput.value = String(opacity);
       referenceOpacityValue.textContent = formatOpacity(opacity);
+    }),
+    store.subscribe('brandName', (value) => {
+      if (document.activeElement !== brandNameInput) {
+        brandNameInput.value = typeof value === 'string' ? value : '';
+      }
+    }),
+    store.subscribe('brandLogoUrl', (value) => {
+      syncBrandLogo(value);
     })
   ];
 

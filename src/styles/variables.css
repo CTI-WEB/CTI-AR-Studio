@@ -1,0 +1,194 @@
+/* ============================================
+   CTI AR Studio · Paleta y variables de diseño
+   Glassmorphism + Neumorphism
+   - Modo claro (por defecto): Paper White / Ink Black / CornFlower Blue
+   - Modo oscuro [data-theme="dark"]: Black Basalt / Bone / Glacier Blue
+   ============================================ */
+
+:root {
+  color-scheme: light;
+
+  /* Paleta base · modo claro */
+  --palette-paper-white: #fdfdfd;
+  --palette-ink-black: #1c1c1c;
+  --palette-cornflower-blue: #6495ed;
+
+  /* Marca y acentos */
+  --color-primary: var(--palette-cornflower-blue);
+  --color-primary-hover: #7aa7f2;
+  --color-primary-active: #8fb5f6;
+  --color-primary-text: #345fc4;
+  --color-on-primary: #10141f;
+  --color-secondary: #4f83e6;
+  --color-secondary-hover: #6495ed;
+  --color-secondary-text: #3f6fd8;
+  --color-tech-blue: var(--color-secondary-text);
+
+  /* Superficies y texto */
+  --bg-primary: var(--palette-paper-white);
+  --bg-secondary: #ffffff;
+  --bg-tertiary: #eef1f8;
+  --text-primary: var(--palette-ink-black);
+  --text-secondary: #475061;
+  --text-tertiary: #667085;
+  --border-primary: rgba(28, 28, 28, 0.10);
+  --border-secondary: rgba(28, 28, 28, 0.18);
+
+  /* Estados */
+  --color-error: #d64545;
+  --color-error-hover: #b83636;
+  --error-soft: rgba(214, 69, 69, 0.08);
+  --error-soft-hover: rgba(214, 69, 69, 0.16);
+  --error-border: rgba(214, 69, 69, 0.42);
+  --color-success: #2f9e6b;
+  --color-success-text: #1f7a50;
+  --color-warning: #c98a12;
+
+  /* Acento translúcido reutilizable */
+  --accent-soft: rgba(100, 149, 237, 0.10);
+  --accent-soft-hover: rgba(100, 149, 237, 0.16);
+  --accent-border: rgba(100, 149, 237, 0.35);
+  --accent-ring: rgba(100, 149, 237, 0.26);
+  --focus-ring: #345fc4;
+
+  /* Fondo ambiental (se percibe a través de las superficies glass) */
+  --app-background:
+    radial-gradient(1100px 700px at 8% -8%, rgba(100, 149, 237, 0.22), transparent 58%),
+    radial-gradient(900px 620px at 100% 0%, rgba(125, 249, 255, 0.22), transparent 54%),
+    radial-gradient(820px 620px at 55% 112%, rgba(100, 149, 237, 0.12), transparent 60%),
+    var(--bg-primary);
+
+  /* Glassmorphism */
+  --glass-bg: rgba(255, 255, 255, 0.58);
+  --glass-bg-hover: rgba(255, 255, 255, 0.78);
+  --glass-bg-soft: rgba(255, 255, 255, 0.38);
+  --glass-bg-strong: rgba(255, 255, 255, 0.86);
+  --glass-border: rgba(28, 28, 28, 0.10);
+  --glass-border-strong: rgba(100, 149, 237, 0.42);
+  --glass-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.9);
+  --glass-blur: blur(10px);
+  --glass-blur-strong: blur(18px) saturate(140%);
+  --glass-shadow: 0 18px 40px -20px rgba(31, 45, 90, 0.28), 0 2px 8px rgba(31, 45, 90, 0.06);
+  --glass-shadow-hover: 0 24px 48px -20px rgba(31, 45, 90, 0.34), 0 4px 14px rgba(31, 45, 90, 0.08);
+
+  /* Controles y modales (glass) */
+  --input-bg: rgba(255, 255, 255, 0.72);
+  --input-bg-focus: #ffffff;
+  --input-border: rgba(28, 28, 28, 0.14);
+  --modal-bg: rgba(255, 255, 255, 0.88);
+  --overlay-bg: rgba(22, 28, 42, 0.36);
+
+  /* Neumorphism · sidebar */
+  --sidebar-bg: #eef1f8;
+  --sidebar-bg-gradient: linear-gradient(160deg, #f3f5fb 0%, #e9edf6 100%);
+  --neu-light: rgba(255, 255, 255, 0.96);
+  --neu-dark: rgba(28, 40, 74, 0.16);
+  --neu-shadow-raised: -6px -6px 14px var(--neu-light), 6px 6px 14px var(--neu-dark);
+  --neu-shadow-raised-sm: -3px -3px 7px var(--neu-light), 3px 3px 7px var(--neu-dark);
+  --neu-shadow-pressed: inset 4px 4px 9px var(--neu-dark), inset -4px -4px 9px var(--neu-light);
+  --neu-shadow-flat: 0 1px 0 rgba(255, 255, 255, 0.65), 0 10px 24px rgba(28, 40, 74, 0.08);
+
+  /* Sombras base */
+  --shadow-color: rgba(31, 45, 90, 0.10);
+
+  /* Glass sobre lienzo AR oscuro (toolbar del Editor, badges, gizmo) */
+  --canvas-glass-bg: rgba(16, 18, 24, 0.62);
+  --canvas-glass-border: rgba(255, 255, 255, 0.16);
+  --canvas-glass-shadow: 0 12px 32px rgba(0, 0, 0, 0.38);
+  --canvas-text: #f5f5dc;
+  --canvas-text-muted: rgba(245, 245, 220, 0.72);
+}
+
+[data-theme="dark"] {
+  color-scheme: dark;
+
+  /* Paleta base · modo oscuro */
+  --palette-black-basalt: #1a1a1a;
+  --palette-bone: #f5f5dc;
+  --palette-glacier-blue: #7df9ff;
+
+  /* Marca y acentos */
+  --color-primary: var(--palette-glacier-blue);
+  --color-primary-hover: #a3fbff;
+  --color-primary-active: #63eaef;
+  --color-primary-text: var(--palette-glacier-blue);
+  --color-on-primary: #082024;
+  --color-secondary: #55dfe8;
+  --color-secondary-hover: #7df9ff;
+  --color-secondary-text: #9ef8ff;
+  --color-tech-blue: var(--color-secondary-text);
+
+  /* Superficies y texto */
+  --bg-primary: var(--palette-black-basalt);
+  --bg-secondary: #222222;
+  --bg-tertiary: #2b2b2b;
+  --text-primary: var(--palette-bone);
+  --text-secondary: #d2d2bf;
+  --text-tertiary: #a5a591;
+  --border-primary: rgba(245, 245, 220, 0.12);
+  --border-secondary: rgba(245, 245, 220, 0.22);
+
+  /* Estados */
+  --color-error: #ff8080;
+  --color-error-hover: #ff9696;
+  --error-soft: rgba(255, 128, 128, 0.12);
+  --error-soft-hover: rgba(255, 128, 128, 0.20);
+  --error-border: rgba(255, 128, 128, 0.42);
+  --color-success: #4fd39b;
+  --color-success-text: #86efac;
+  --color-warning: #f0c05a;
+
+  /* Acento translúcido reutilizable */
+  --accent-soft: rgba(125, 249, 255, 0.09);
+  --accent-soft-hover: rgba(125, 249, 255, 0.15);
+  --accent-border: rgba(125, 249, 255, 0.34);
+  --accent-ring: rgba(125, 249, 255, 0.24);
+  --focus-ring: #7df9ff;
+
+  /* Fondo ambiental (se percibe a través de las superficies glass) */
+  --app-background:
+    radial-gradient(1100px 720px at 10% -10%, rgba(125, 249, 255, 0.15), transparent 58%),
+    radial-gradient(900px 620px at 100% 0%, rgba(245, 245, 220, 0.06), transparent 54%),
+    radial-gradient(820px 620px at 55% 112%, rgba(125, 249, 255, 0.07), transparent 60%),
+    var(--bg-primary);
+
+  /* Glassmorphism */
+  --glass-bg: rgba(255, 255, 255, 0.1);
+  --glass-bg-hover: rgba(255, 255, 255, 0.15);
+  --glass-bg-soft: rgba(255, 255, 255, 0.06);
+  --glass-bg-strong: rgba(32, 32, 32, 0.82);
+  --glass-border: rgba(245, 245, 220, 0.14);
+  --glass-border-strong: rgba(125, 249, 255, 0.4);
+  --glass-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.08);
+  --glass-blur: blur(10px);
+  --glass-blur-strong: blur(18px) saturate(140%);
+  --glass-shadow: 0 20px 44px -20px rgba(0, 0, 0, 0.72), 0 2px 10px rgba(0, 0, 0, 0.35);
+  --glass-shadow-hover: 0 26px 52px -20px rgba(0, 0, 0, 0.82), 0 6px 16px rgba(0, 0, 0, 0.4);
+
+  /* Controles y modales (glass) */
+  --input-bg: rgba(255, 255, 255, 0.06);
+  --input-bg-focus: rgba(255, 255, 255, 0.10);
+  --input-border: rgba(245, 245, 220, 0.16);
+  --modal-bg: rgba(30, 30, 30, 0.86);
+  --overlay-bg: rgba(0, 0, 0, 0.62);
+
+  /* Neumorphism · sidebar */
+  --sidebar-bg: #1a1a1a;
+  --sidebar-bg-gradient: linear-gradient(160deg, #1e1e1e 0%, #171717 100%);
+  --neu-light: rgba(255, 255, 255, 0.055);
+  --neu-dark: rgba(0, 0, 0, 0.7);
+  --neu-shadow-raised: -5px -5px 12px var(--neu-light), 6px 6px 14px var(--neu-dark);
+  --neu-shadow-raised-sm: -2px -2px 6px var(--neu-light), 3px 3px 7px var(--neu-dark);
+  --neu-shadow-pressed: inset 4px 4px 9px var(--neu-dark), inset -4px -4px 9px var(--neu-light);
+  --neu-shadow-flat: 0 1px 0 rgba(255, 255, 255, 0.04), 0 12px 26px rgba(0, 0, 0, 0.4);
+
+  /* Sombras base */
+  --shadow-color: rgba(0, 0, 0, 0.55);
+
+  /* Glass sobre lienzo AR oscuro */
+  --canvas-glass-bg: rgba(16, 18, 24, 0.58);
+  --canvas-glass-border: rgba(255, 255, 255, 0.14);
+  --canvas-glass-shadow: 0 12px 32px rgba(0, 0, 0, 0.5);
+  --canvas-text: #f5f5dc;
+  --canvas-text-muted: rgba(245, 245, 220, 0.72);
+}

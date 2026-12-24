@@ -227,7 +227,7 @@ export const openShareModal = (project) => {
     width: 220,
     margin: 1,
     errorCorrectionLevel: 'M',
-    color: { dark: '#004046', light: '#FFFFFF' }
+    color: { dark: '#1c1c1c', light: '#fdfdfd' }
   }).catch(error => {
     console.error('Error generando el código QR:', error);
     wrapper.replaceChild(
@@ -717,10 +717,13 @@ export function createProjectCard(project, options = {}) {
 export function openCreateProjectModal(options = {}) {
   const onCreated = typeof options.onCreated === 'function' ? options.onCreated : null;
 
-  const input = createElement('input');
-  input.setAttribute('type', 'text');
-  input.setAttribute('placeholder', 'Nombre del proyecto');
-  input.style.cssText = 'width: 100%; padding: 0.75rem; border: 1px solid var(--border-primary); border-radius: 0.375rem; margin-bottom: 1rem; background: var(--bg-primary); color: var(--text-primary);';
+  const input = createElement('input', {
+    classNames: ['target-create-modal__input'],
+    attributes: {
+      type: 'text',
+      placeholder: 'Nombre del proyecto'
+    }
+  });
 
   let modal;
 

@@ -60,6 +60,7 @@ export function PlayerView() {
 
   let sceneEl = null;
   let disposed = false;
+  let splashTimer = null;
   let restoreCameraConstraints = () => {};
   let removePixelRatioCap = () => {};
 
@@ -74,6 +75,11 @@ export function PlayerView() {
 
     window.removeEventListener('hashchange', releasePlayer);
     window.removeEventListener('pagehide', releasePlayer);
+
+    if (splashTimer) {
+      clearTimeout(splashTimer);
+      splashTimer = null;
+    }
 
     // Restaurar getUserMedia (el límite de resolución solo aplica al Player).
     restoreCameraConstraints();
@@ -99,15 +105,100 @@ export function PlayerView() {
     return container;
   }
 
+  // ---------------------------------------------------------------------------
+  // Splash Screen de bienvenida: cubre el Player mientras la escena y sus
+  // assets se cargan en segundo plano. El botón revela la experiencia AR con
+  // una transición de opacidad antes de pasar a display: none.
+  // ---------------------------------------------------------------------------
+  const splash = createElement('div', {
+    classNames: ['player-splash'],
+    attributes: {
+      id: 'player-splash',
+      role: 'dialog',
+      'aria-modal': 'true',
+      'aria-label': 'Bienvenida a la experiencia de realidad aumentada'
+    }
+  });
+  const splashContent = createElement('div', {
+    classNames: ['player-splash__content']
+  });
+  const splashLogo = createElement('img', {
+    classNames: ['player-splash__logo'],
+    attributes: { alt: '' }
+  });
+  splashLogo.hidden = true;
+  const splashBrand = createElement('h1', {
+    classNames: ['player-splash__brand'],
+    content: 'CTI AR Studio'
+  });
+  const splashButton = createElement('button', {
+    classNames: ['player-splash__button'],
+    attributes: { type: 'button' },
+    content: 'Iniciar Experiencia'
+  });
+  splashContent.append(splashLogo, splashBrand, splashButton);
+  splash.appendChild(splashContent);
+  container.appendChild(splash);
+
+  let splashDismissed = false;
+
+  const dismissSplash = ({ immediate = false } = {}) => {
+    if (splashDismissed) return;
+    splashDismissed = true;
+
+    splashButton.disabled = true;
+    splashButton.blur();
+    splash.setAttribute('aria-hidden', 'true');
+
+    if (immediate) {
+      splash.classList.add('is-hidden');
+      return;
+    }
+
+    // opacity 1 -> 0 y, al terminar la transición CSS, display: none.
+    splash.classList.add('is-leaving');
+    splashTimer = window.setTimeout(() => {
+      splashTimer = null;
+      if (splash.isConnected) splash.classList.add('is-hidden');
+    }, 650);
+  };
+
+  splashButton.addEventListener('click', () => dismissSplash());
+  splashLogo.addEventListener('error', () => {
+    splashLogo.hidden = true;
+  });
+
+  const applySplashBranding = (project) => {
+    const brandName = project && typeof project.brand_name === 'string'
+      ? project.brand_name.trim()
+      : '';
+    splashBrand.textContent = brandName || 'CTI AR Studio';
+
+    const logoUrl = project && typeof project.brand_logo_url === 'string'
+      ? project.brand_logo_url.trim()
+      : '';
+    if (logoUrl) {
+      splashLogo.alt = brandName ? `Logo de ${brandName}` : 'Logo de marca';
+      splashLogo.hidden = false;
+      if (splashLogo.getAttribute('src') !== logoUrl) splashLogo.src = logoUrl;
+    } else {
+      splashLogo.hidden = true;
+      splashLogo.removeAttribute('src');
+      splashLogo.alt = '';
+    }
+  };
+
   const buildScene = (sceneData, targetSrc = DEFAULT_TARGET_SRC) => {
     if (disposed) return;
 
     // En móviles, pedir 640×480 a la cámara antes de que autoStart la encienda
     // (MindAR no expone constraints de resolución propios).
+    // insertAdjacentHTML conserva el Splash y el estado que ya viven en el
+    // contenedor; el innerHTML los eliminaría al montar la escena A-Frame.
     restoreCameraConstraints();
     restoreCameraConstraints = limitMobileCameraResolution();
 
-    container.innerHTML = `
+    container.insertAdjacentHTML('afterbegin', `
       <a-scene
         embedded
         mindar-image="${buildMindarImageAttribute({ targetSrc, autoStart: true })}"
@@ -119,7 +210,7 @@ export function PlayerView() {
         <a-camera position="0 0 0" look-controls="enabled: false"></a-camera>
         <a-entity id="player-target-root" mindar-image-target="targetIndex: 0"></a-entity>
       </a-scene>
-    `;
+    `);
 
     const scene = container.querySelector('a-scene');
     sceneEl = scene;
@@ -394,6 +485,7 @@ export function PlayerView() {
     try {
       const project = await getProject(projectId);
       if (disposed) return;
+      applySplashBranding(project);
       buildScene(
         project.scene_data,
         project.target_src || DEFAULT_TARGET_SRC
@@ -404,6 +496,7 @@ export function PlayerView() {
       trackProjectScan(projectId);
     } catch (error) {
       if (disposed) return;
+      dismissSplash({ immediate: true });
       console.error('Error cargando la experiencia AR:', error);
       showError('No se pudo cargar esta experiencia AR. Comprueba el enlace e inténtalo de nuevo.');
     }

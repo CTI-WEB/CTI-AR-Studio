@@ -24,6 +24,9 @@ const componentDefinition = {
     this.sceneEl = null;
     this.onObjectChange = this.onObjectChange.bind(this);
     this.onDraggingChanged = this.onDraggingChanged.bind(this);
+    this.onWindowBlur = this.onWindowBlur.bind(this);
+    this.onVisibilityChange = this.onVisibilityChange.bind(this);
+    this.onPageHide = this.onPageHide.bind(this);
 
     const sceneEl = this.el.sceneEl;
     this.sceneEl = sceneEl;
@@ -51,6 +54,10 @@ const componentDefinition = {
 
     controls.addEventListener('objectChange', this.onObjectChange);
     controls.addEventListener('dragging-changed', this.onDraggingChanged);
+
+    window.addEventListener('blur', this.onWindowBlur);
+    window.addEventListener('pagehide', this.onPageHide);
+    document.addEventListener('visibilitychange', this.onVisibilityChange);
 
     sceneEl.object3D.add(controls);
     controls.attach(this.el.object3D);
@@ -164,7 +171,14 @@ const componentDefinition = {
 
     if (sceneEl) {
       sceneEl.__ctiGizmoDragging = dragging;
-      if (!dragging) sceneEl.__ctiGizmoDragEndedAt = Date.now();
+      // Marca de "el siguiente click pertenece al gesto del gizmo". El editor
+      // la limpia en el pointerdown de un clic nuevo, así que no bloquea
+      // selecciones legítimas inmediatas (A -> B -> C).
+      if (dragging) {
+        sceneEl.__ctiGizmoDragEnded = false;
+      } else {
+        sceneEl.__ctiGizmoDragEnded = true;
+      }
     }
 
     if (dragging) {
@@ -179,16 +193,39 @@ const componentDefinition = {
     this.emitObjectUpdate();
   },
 
+  cancelActiveDrag() {
+    if (this.controls && this.controls.dragging) {
+      try { this.controls.cancelDrag(); } catch (error) { /* noop */ }
+    }
+  },
+
+  onWindowBlur() {
+    this.cancelActiveDrag();
+  },
+
+  onPageHide() {
+    this.cancelActiveDrag();
+  },
+
+  onVisibilityChange() {
+    if (document.hidden) this.cancelActiveDrag();
+  },
+
   remove() {
     const controls = this.controls;
     this.controls = null;
 
     const sceneEl = this.sceneEl;
+    const wasDragging = Boolean(controls && controls.dragging);
     this.restoreLookControls();
+
+    window.removeEventListener('blur', this.onWindowBlur);
+    window.removeEventListener('pagehide', this.onPageHide);
+    document.removeEventListener('visibilitychange', this.onVisibilityChange);
 
     if (sceneEl) {
       sceneEl.__ctiGizmoDragging = false;
-      sceneEl.__ctiGizmoDragEndedAt = Date.now();
+      if (wasDragging) sceneEl.__ctiGizmoDragEnded = true;
     }
 
     if (!controls) return;
@@ -196,6 +233,7 @@ const componentDefinition = {
     controls.removeEventListener('objectChange', this.onObjectChange);
     controls.removeEventListener('dragging-changed', this.onDraggingChanged);
 
+    try { controls.cancelDrag(); } catch (error) { /* noop */ }
     try { controls.detach(); } catch (error) { /* noop */ }
     try { controls.enabled = false; } catch (error) { /* noop */ }
 

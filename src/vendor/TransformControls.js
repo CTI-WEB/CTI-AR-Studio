@@ -180,10 +180,14 @@ class TransformControls extends Object3D {
 		this._onPointerHover = onPointerHover.bind( this );
 		this._onPointerMove = onPointerMove.bind( this );
 		this._onPointerUp = onPointerUp.bind( this );
+		this._onPointerCancel = onPointerCancel.bind( this );
+		this._activePointerId = null;
 
 		this.domElement.addEventListener( 'pointerdown', this._onPointerDown );
 		this.domElement.addEventListener( 'pointermove', this._onPointerHover );
 		this.domElement.addEventListener( 'pointerup', this._onPointerUp );
+		this.domElement.addEventListener( 'pointercancel', this._onPointerCancel );
+		this.domElement.addEventListener( 'lostpointercapture', this._onPointerCancel );
 
 	}
 
@@ -562,12 +566,52 @@ class TransformControls extends Object3D {
 
 	}
 
+	/**
+	 * Finaliza un arrastre en curso aunque el navegador no entregue pointerup
+	 * (pointercancel, pérdida de captura, blur de ventana, pestaña oculta...).
+	 */
+	cancelDrag() {
+
+		const pointerId = this._activePointerId;
+		this._activePointerId = null;
+
+		if ( pointerId !== null ) {
+
+			try {
+
+				if ( this.domElement.hasPointerCapture && this.domElement.hasPointerCapture( pointerId ) ) {
+
+					this.domElement.releasePointerCapture( pointerId );
+
+				}
+
+			} catch ( error ) { /* el puntero ya no está activo */ }
+
+		}
+
+		this.domElement.removeEventListener( 'pointermove', this._onPointerMove );
+
+		if ( this.dragging ) {
+
+			this.pointerUp( { button: 0 } );
+
+		} else {
+
+			this.axis = null;
+
+		}
+
+	}
+
 	dispose() {
 
+		this._activePointerId = null;
 		this.domElement.removeEventListener( 'pointerdown', this._onPointerDown );
 		this.domElement.removeEventListener( 'pointermove', this._onPointerHover );
 		this.domElement.removeEventListener( 'pointermove', this._onPointerMove );
 		this.domElement.removeEventListener( 'pointerup', this._onPointerUp );
+		this.domElement.removeEventListener( 'pointercancel', this._onPointerCancel );
+		this.domElement.removeEventListener( 'lostpointercapture', this._onPointerCancel );
 
 		this.traverse( function ( child ) {
 
@@ -715,12 +759,15 @@ function onPointerDown( event ) {
 
 	if ( ! this.enabled ) return;
 
+	if ( event.pointerType === 'mouse' && event.button !== 0 ) return;
+
 	if ( ! document.pointerLockElement ) {
 
 		this.domElement.setPointerCapture( event.pointerId );
 
 	}
 
+	this._activePointerId = event.pointerId;
 	this.domElement.addEventListener( 'pointermove', this._onPointerMove );
 
 	this.pointerHover( this._getPointer( event ) );
@@ -732,19 +779,63 @@ function onPointerMove( event ) {
 
 	if ( ! this.enabled ) return;
 
+	if ( this._activePointerId !== null && event.pointerId !== this._activePointerId ) return;
+
 	this.pointerMove( this._getPointer( event ) );
 
 }
 
 function onPointerUp( event ) {
 
-	if ( ! this.enabled ) return;
+	if ( this._activePointerId !== null && event.pointerId !== undefined && event.pointerId !== this._activePointerId ) return;
 
-	this.domElement.releasePointerCapture( event.pointerId );
+	const pointerId = this._activePointerId;
+	this._activePointerId = null;
+
+	if ( pointerId !== null ) {
+
+		try {
+
+			if ( this.domElement.hasPointerCapture && this.domElement.hasPointerCapture( pointerId ) ) {
+
+				this.domElement.releasePointerCapture( pointerId );
+
+			}
+
+		} catch ( error ) { /* el puntero ya no está activo */ }
+
+	}
 
 	this.domElement.removeEventListener( 'pointermove', this._onPointerMove );
 
+	// Aunque el componente se haya deshabilitado durante el gesto, el arrastre
+	// debe cerrarse para no dejar `dragging` atascado.
+	if ( ! this.enabled && ! this.dragging ) return;
+
 	this.pointerUp( this._getPointer( event ) );
+
+}
+
+function onPointerCancel( event ) {
+
+	if ( this._activePointerId !== null && event.pointerId !== undefined && event.pointerId !== this._activePointerId ) return;
+
+	// `lostpointercapture` puede llegar después de un pointerup normal: si ya
+	// no hay arrastre activo no hay nada que cancelar.
+	if ( ! this.dragging ) {
+
+		if ( this._activePointerId !== null && event.pointerId === this._activePointerId ) {
+
+			this._activePointerId = null;
+			this.domElement.removeEventListener( 'pointermove', this._onPointerMove );
+
+		}
+
+		return;
+
+	}
+
+	this.cancelDrag();
 
 }
 

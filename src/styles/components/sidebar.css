@@ -1,0 +1,122 @@
+/* ============================================
+   Sidebar · Neumorphism
+   Relieve suave con luces y sombras, sin bordes duros.
+   Los botones del menú se muestran "presionados" cuando están activos.
+   ============================================ */
+.app-shell__sidebar {
+  grid-area: sidebar;
+  position: relative;
+  z-index: 6;
+  display: flex;
+  flex-direction: column;
+  min-height: 100%;
+  padding: var(--space-4) 0 var(--space-5);
+  background: var(--sidebar-bg-gradient);
+  box-shadow: var(--neu-shadow-flat);
+  -webkit-backdrop-filter: blur(10px);
+  backdrop-filter: blur(10px);
+}
+
+.sidebar__header {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  padding: var(--space-3) var(--space-5) var(--space-5);
+}
+
+.sidebar__logo {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
+  width: 44px;
+  height: 44px;
+  border-radius: var(--radius-xl);
+  background: linear-gradient(135deg, var(--color-primary), var(--color-secondary));
+  color: var(--color-on-primary);
+  font-size: var(--font-size-lg);
+  font-weight: var(--font-weight-bold);
+  letter-spacing: 0.02em;
+  box-shadow: var(--neu-shadow-raised-sm), 0 6px 16px var(--accent-border);
+}
+
+.sidebar__title {
+  color: var(--text-primary);
+  font-size: var(--font-size-lg);
+  font-weight: var(--font-weight-semibold);
+  letter-spacing: -0.01em;
+}
+
+.sidebar__nav {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-4);
+}
+
+.sidebar__nav-item {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  padding: var(--space-3) var(--space-4);
+  border: 0;
+  border-radius: var(--radius-xl);
+  background: transparent;
+  color: var(--text-secondary);
+  font-weight: var(--font-weight-medium);
+  cursor: pointer;
+  user-select: none;
+  transition: color 0.2s ease, background-color 0.2s ease, box-shadow 0.2s ease,
+    transform 0.15s ease;
+}
+
+.sidebar__nav-item:hover {
+  background: var(--sidebar-bg);
+  color: var(--text-primary);
+  box-shadow: var(--neu-shadow-raised-sm);
+}
+
+.sidebar__nav-item:active {
+  transform: scale(0.985);
+  box-shadow: var(--neu-shadow-pressed);
+}
+
+.sidebar__nav-item:focus-visible {
+  outline: none;
+  color: var(--color-primary-text);
+  box-shadow: var(--neu-shadow-raised-sm), 0 0 0 2px var(--focus-ring);
+}
+
+/* Estado activo: relieve hundido ("presionado") */
+.sidebar__nav-item.is-active {
+  background: var(--sidebar-bg);
+  color: var(--color-primary-text);
+  font-weight: var(--font-weight-semibold);
+  box-shadow: var(--neu-shadow-pressed);
+}
+
+.sidebar__nav-item.is-active::after {
+  content: '';
+  width: 6px;
+  height: 6px;
+  margin-left: auto;
+  flex-shrink: 0;
+  border-radius: 50%;
+  background: var(--color-primary);
+  box-shadow: 0 0 10px var(--accent-border);
+}
+
+.sidebar__nav-icon {
+  width: 20px;
+  height: 20px;
+  flex-shrink: 0;
+  color: currentColor;
+}
+
+.sidebar__nav-label {
+  font-size: var(--font-size-sm);
+  font-weight: inherit;
+  letter-spacing: 0.01em;
+}

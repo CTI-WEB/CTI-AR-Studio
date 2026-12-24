@@ -165,14 +165,28 @@ const applyVideoMask = (entity, el) => {
 };
 
 /**
- * Aplica el modo de ajuste, el zoom y (en videos) la máscara y el recorte
+ * Aplica el ajuste de textura, el zoom y (en videos) la máscara y el recorte
  * manual a una entidad con textura de imagen/video.
+ *
+ * Imágenes:
  * - fitMode 'stretch': la textura se estira a la geometría.
  * - fitMode 'cover': recorta la textura para llenar la geometría sin deformar.
  * - cropZoom: zoom de recorte centrado (1 = sin zoom).
- * - mask (solo video): square | circle | heart | star (alphaMap en WebGL).
- * - cropTop/cropBottom/cropLeft/cropRight (solo video): fracción 0..1 que se
- *   recorta de cada borde del área visible mediante repeat/offset (UV).
+ *
+ * Videos (Pure Crop / Cover Mode):
+ * - Ignora fitMode y aplica siempre "cover": calcula un primer encuadre que
+ *   cubre todo el plano manteniendo la proporción original del video.
+ * - Los sliders de recorte (top/bottom/left/right, fracción 0..1) definen una
+ *   ventana sobre ese encuadre cover. La ventana se escala de forma UNIFORME
+ *   (cropScale = min(anchoVisible, altoVisible)) para que repeatX/repeatY
+ *   conserven siempre la relación de aspecto del plano: el video nunca se
+ *   estira ni se deforma; solo se hace zoom y se desplaza (paneo).
+ * - cropZoom añade un zoom uniforme adicional alrededor del centro de la
+ *   ventana recortada.
+ * - mask: square | circle | heart | star (alphaMap en WebGL).
+ *
+ * En UV, v = 1 corresponde al borde superior del plano, por lo que "top"
+ * recorta la parte superior del encuadre y "bottom" la inferior.
  *
  * @param {HTMLElement} entity Entidad A-Frame (a-plane / a-video)
  * @param {object} el Elemento del store (width, height, fitMode, cropZoom, mask, crop...)
@@ -181,53 +195,93 @@ const applyVideoMask = (entity, el) => {
 export function applyMediaTextureTransform(entity, el, asset) {
   const isVideo = Boolean(el && el.type === 'video');
   const zoom = Math.max(1, Number(el.cropZoom) || 1);
-  const mode = el.fitMode || 'stretch';
   const sourceWidth = asset.videoWidth || asset.naturalWidth || 0;
   const sourceHeight = asset.videoHeight || asset.naturalHeight || 0;
+  const geometryWidth = Number(el.width) || 1;
+  const geometryHeight = Number(el.height) || 1;
 
   let repeatX = 1;
   let repeatY = 1;
-
-  // Modo cover: calcula qué parte de la textura debe verse para llenar la geometría
-  if (mode === 'cover' && sourceWidth && sourceHeight) {
-    const sourceAspect = sourceWidth / sourceHeight;
-    const geometryAspect = (Number(el.width) || 1) / (Number(el.height) || 1);
-
-    if (geometryAspect > sourceAspect) {
-      repeatY = sourceAspect / geometryAspect;
-    } else {
-      repeatX = geometryAspect / sourceAspect;
-    }
-  }
-
-  // Zoom de recorte centrado
-  repeatX = Math.min(1, Math.max(0.01, repeatX / zoom));
-  repeatY = Math.min(1, Math.max(0.01, repeatY / zoom));
-
-  let offsetX = (1 - repeatX) / 2;
-  let offsetY = (1 - repeatY) / 2;
+  let offsetX = 0;
+  let offsetY = 0;
 
   if (isVideo) {
+    // --- Pure Crop / Cover Mode -------------------------------------------
+    // 1) Encuadre base "cover": fracción del video que cubre todo el plano
+    //    sin deformarlo (al menos una de las dos fracciones es 1).
+    let coverX = 1;
+    let coverY = 1;
+    if (sourceWidth > 0 && sourceHeight > 0 && geometryWidth > 0 && geometryHeight > 0) {
+      const sourceAspect = sourceWidth / sourceHeight;
+      const geometryAspect = geometryWidth / geometryHeight;
+      coverX = Math.min(1, geometryAspect / sourceAspect);
+      coverY = Math.min(1, sourceAspect / geometryAspect);
+    }
+
+    const baseOffsetX = (1 - coverX) / 2;
+    const baseOffsetY = (1 - coverY) / 2;
+
+    // 2) Ventana de recorte sobre el encuadre cover normalizado.
     const crop = normalizeVideoCrop(el);
+    const visibleWidth = Math.max(0, 1 - crop.left - crop.right);
+    const visibleHeight = Math.max(0, 1 - crop.top - crop.bottom);
 
-    // El recorte manual actúa sobre el área visible (tras cover/zoom):
-    // - left/right recortan el ancho visible desde cada lado.
-    // - top/bottom recortan el alto visible. En UV, v = 1 es el borde
-    //   superior de la textura (la imagen se sube volteada con flipY), por
-    //   eso "top" reduce el límite superior y "bottom" desplaza el offset Y.
-    const visibleWidth = Math.max(0.01, 1 - crop.left - crop.right);
-    const visibleHeight = Math.max(0.01, 1 - crop.top - crop.bottom);
+    // Factor único (uniforme) para ambos ejes: mantiene la relación de
+    // aspecto del plano y evita cualquier estiramiento. Nunca se limita
+    // repeatX y repeatY de forma independiente.
+    const cropScale = Math.max(0.01, Math.min(visibleWidth, visibleHeight));
 
-    offsetX += repeatX * crop.left;
-    offsetY += repeatY * crop.bottom;
-    repeatX *= visibleWidth;
-    repeatY *= visibleHeight;
+    // Centro de la ventana restante en coordenadas 0..1 del encuadre cover.
+    const centerU = (crop.left + (1 - crop.right)) / 2;
+    const centerV = (crop.bottom + (1 - crop.top)) / 2;
+
+    // 3) Zoom uniforme (recorte + cropZoom) alrededor de ese centro.
+    const windowWidth = (cropScale * coverX) / zoom;
+    const windowHeight = (cropScale * coverY) / zoom;
+
+    repeatX = windowWidth;
+    repeatY = windowHeight;
+
+    const centerOffsetX = baseOffsetX + centerU * coverX;
+    const centerOffsetY = baseOffsetY + centerV * coverY;
+
+    offsetX = centerOffsetX - repeatX / 2;
+    offsetY = centerOffsetY - repeatY / 2;
+
+    // Seguridad numérica: la ventana siempre queda dentro del video. Se
+    // limitan los offsets (no los repeat) para no alterar la proporción.
+    offsetX = Math.min(
+      baseOffsetX + coverX - repeatX,
+      Math.max(baseOffsetX, offsetX)
+    );
+    offsetY = Math.min(
+      baseOffsetY + coverY - repeatY,
+      Math.max(baseOffsetY, offsetY)
+    );
 
     applyVideoMask(entity, el);
-  }
+  } else {
+    // --- Imágenes: stretch / cover configurables --------------------------
+    const mode = el.fitMode || 'stretch';
 
-  repeatX = Math.min(1, Math.max(0.01, repeatX));
-  repeatY = Math.min(1, Math.max(0.01, repeatY));
+    if (mode === 'cover' && sourceWidth && sourceHeight) {
+      const sourceAspect = sourceWidth / sourceHeight;
+      const geometryAspect = geometryWidth / geometryHeight;
+
+      if (geometryAspect > sourceAspect) {
+        repeatY = sourceAspect / geometryAspect;
+      } else {
+        repeatX = geometryAspect / sourceAspect;
+      }
+    }
+
+    // Zoom de recorte centrado
+    repeatX = Math.min(1, Math.max(0.01, repeatX / zoom));
+    repeatY = Math.min(1, Math.max(0.01, repeatY / zoom));
+
+    offsetX = (1 - repeatX) / 2;
+    offsetY = (1 - repeatY) / 2;
+  }
 
   entity.setAttribute('material', 'repeat', `${repeatX} ${repeatY}`);
   entity.setAttribute('material', 'offset', `${offsetX} ${offsetY}`);

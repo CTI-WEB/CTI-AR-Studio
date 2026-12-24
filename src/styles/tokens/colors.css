@@ -1,18 +1,20 @@
+/* ============================================
+   Tokens de color · alias de compatibilidad
+   La fuente de verdad de la paleta vive en src/styles/variables.css.
+   Se mantienen los nombres históricos para no romper componentes.
+   ============================================ */
 :root {
-  --color-primary: #03B8BA; --color-primary-hover: #02a0a2; --color-primary-active: #02888a;
-  --color-secondary: #01848D; --color-secondary-hover: #016d75;
-  --color-accent: #005660; --color-dark: #004046;
-  --color-light: #6FE0E2; --color-lighter: #9CEBED; --color-lightest: #CCF4F5; --color-muted: #C3E8EA;
-  --color-tech-blue: #087CA7; --color-professional-blue: #1769AA; --color-night-blue: #102A43; --color-mist-blue: #DCEAF2;
-  --color-white: #FFFFFF; --color-cold-white: #F4F8F9; --color-blue-gray: #E8F0F2; --color-graphite: #263238;
-  --bg-primary: var(--color-cold-white); --bg-secondary: var(--color-white); --bg-tertiary: var(--color-blue-gray);
-  --text-primary: var(--color-graphite); --text-secondary: #4a5a62; --text-tertiary: #6b7a82;
-  --border-primary: var(--color-blue-gray); --border-secondary: #d0dce0;
-  --color-error: #D64545; --color-error-hover: #b83636;
-  --shadow-color: rgba(38, 50, 56, 0.08);
-}
-[data-theme="dark"] {
-  --bg-primary: var(--color-dark); --bg-secondary: #0a1a1d; --bg-tertiary: var(--color-accent);
-  --text-primary: var(--color-lightest); --text-secondary: var(--color-muted);
-  --border-primary: var(--color-accent); --shadow-color: rgba(0, 0, 0, 0.3);
+  --color-accent: var(--color-primary);
+  --color-dark: var(--text-primary);
+  --color-light: var(--color-primary-hover);
+  --color-lighter: var(--color-primary-hover);
+  --color-lightest: var(--text-primary);
+  --color-muted: var(--text-secondary);
+  --color-professional-blue: var(--color-secondary);
+  --color-night-blue: var(--bg-tertiary);
+  --color-mist-blue: var(--bg-tertiary);
+  --color-white: #ffffff;
+  --color-cold-white: var(--bg-primary);
+  --color-blue-gray: var(--bg-tertiary);
+  --color-graphite: var(--text-primary);
 }

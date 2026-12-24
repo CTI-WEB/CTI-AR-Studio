@@ -17,6 +17,7 @@ import { buildMindarImageAttribute } from '@utils/mindarConfig';
 import { getTargetReferenceUrl } from '@utils/mindarTargetCompiler';
 import { teardownARScene, guardMindarResize } from '@utils/arTeardown';
 import { ensureTransformControlsComponent, DEFAULT_GIZMO_SIZE } from '@utils/aframeTransformControls';
+import { ensureTextRaycastable } from '@utils/aframeTextRaycast';
 import {
   createAnimationRig,
   applyNativeAnimation,
@@ -38,11 +39,11 @@ const PREVIEW_CAMERA_POSITION = '0 0 2';
 
 export function EditorView() {
   const mainContainer = createElement('div', {
-    attributes: { style: 'display: flex; height: calc(100vh - 112px); gap: 1px; background: var(--border-primary);' }
+    classNames: ['editor-layout']
   });
 
   const canvasArea = createElement('div', {
-    attributes: { style: 'flex: 1; background: #000; position: relative; overflow: hidden;' }
+    classNames: ['editor-canvas']
   });
 
   const sceneWrapper = createElement('div', { attributes: { id: 'ar-scene-container', style: 'width: 100%; height: 100%;' } });
@@ -604,7 +605,7 @@ export function EditorView() {
   // Toolbar
   // ---------------------------------------------------------------------------
   const toolbar = createElement('div', {
-    attributes: { style: 'position: absolute; top: 1rem; left: 1rem; display: flex; flex-wrap: wrap; gap: 0.5rem; z-index: 10;' }
+    classNames: ['editor-toolbar']
   });
 
   toolbar.appendChild(Button({ variant: 'primary', size: 'sm', label: '+ Cubo', onClick: () => editorActions.addElement('box') }));
@@ -715,6 +716,196 @@ export function EditorView() {
   mainContainer.appendChild(ElementInspector());
 
   // ---------------------------------------------------------------------------
+  // Selección de elementos en la escena (clic directo + deselección en vacío)
+  // ---------------------------------------------------------------------------
+  // Marca de "el click actual pertenece a un gesto del gizmo". Evita el click
+  // sintético que A-Frame emite al soltar el ratón tras arrastrar un eje. Se
+  // limpia en cada pointerdown nuevo sobre el canvas para no bloquear
+  // selecciones legítimas posteriores (incluido un cambio rápido A -> B -> C).
+  const isGizmoClickBlocked = () => {
+    if (!sceneEl) return false;
+
+    let actuallyDragging = false;
+    if (sceneEl.object3D) {
+      sceneEl.object3D.traverse((object) => {
+        if (object && object.isTransformControls && object.dragging) {
+          actuallyDragging = true;
+        }
+      });
+    }
+
+    // Autocorrección: si la bandera quedó activa sin un arrastre real en curso,
+    // se limpia para que nunca bloquee la selección.
+    if (sceneEl.__ctiGizmoDragging && !actuallyDragging) {
+      sceneEl.__ctiGizmoDragging = false;
+    }
+
+    if (sceneEl.__ctiGizmoDragging || actuallyDragging) return true;
+
+    return Boolean(sceneEl.__ctiGizmoDragEnded);
+  };
+
+  let selectionRaycaster = null;
+
+  /**
+   * Devuelve la entidad raíz `.cti-element-root` que hay bajo el puntero.
+   * Usa un Raycaster propio contra los elementos de #target-root:
+   *  - el gizmo, el plano de referencia, la rejilla y la UI quedan fuera,
+   *  - los textos funcionan gracias a su raycast 2D (aframeTextRaycast).
+   */
+  const pickSceneElement = (clientX, clientY) => {
+    if (!sceneEl || !sceneReady) return null;
+
+    const THREE = window.THREE;
+    const camera = sceneEl.camera;
+    const canvas = sceneEl.canvas;
+    const targetRoot = sceneWrapper.querySelector('#target-root');
+    if (!THREE || !camera || !canvas || !targetRoot) return null;
+
+    const roots = Array.from(targetRoot.children).filter((child) => (
+      child
+      && child.classList
+      && child.classList.contains('cti-element-root')
+      && child.object3D
+    ));
+    if (!roots.length) return null;
+
+    const rect = canvas.getBoundingClientRect();
+    if (!rect.width || !rect.height) return null;
+
+    const nx = ((clientX - rect.left) / rect.width) * 2 - 1;
+    const ny = -((clientY - rect.top) / rect.height) * 2 + 1;
+    if (!Number.isFinite(nx) || !Number.isFinite(ny)) return null;
+
+    if (!selectionRaycaster) selectionRaycaster = new THREE.Raycaster();
+    selectionRaycaster.setFromCamera({ x: nx, y: ny }, camera);
+
+    const isVisibleInScene = (object) => {
+      let node = object;
+      while (node) {
+        if (node.visible === false) return false;
+        if (node === sceneEl.object3D) break;
+        node = node.parent;
+      }
+      return true;
+    };
+
+    const hits = selectionRaycaster.intersectObjects(
+      roots.map((root) => root.object3D),
+      true
+    );
+
+    for (let i = 0; i < hits.length; i += 1) {
+      const hitObject = hits[i].object;
+      if (!hitObject) continue;
+
+      // No seleccionar mallas ocultas (texto aún cargando fuente, Lottie
+      // esperando textura, etc.): el Raycaster de Three no filtra `visible`.
+      if (!isVisibleInScene(hitObject)) continue;
+      if (hitObject.material && hitObject.material.visible === false) continue;
+
+      let entityEl = hitObject.el;
+
+      // Los hijos de modelos 3D/GLTF pueden no tener `el`: subimos por el
+      // grafo de objetos hasta encontrar la entidad A-Frame propietaria.
+      let node = hitObject;
+      while (!entityEl && node) {
+        node = node.parent;
+        entityEl = node && node.el;
+      }
+
+      const rootEl = entityEl && entityEl.closest
+        ? entityEl.closest('.cti-element-root')
+        : null;
+      if (rootEl && roots.indexOf(rootEl) !== -1) return rootEl;
+    }
+
+    return null;
+  };
+
+  /**
+   * Aplica la selección resultado de un clic en la escena:
+   *  - si hay elemento, deselecciona el anterior y selecciona el nuevo,
+   *  - si el clic cae en zona vacía de la rejilla/escena, deselecciona.
+   */
+  const applySceneSelection = (rootEl) => {
+    const current = store.get('selectedElementId');
+    const currentId = current === null || current === undefined || current === ''
+      ? null
+      : String(current);
+
+    if (!rootEl) {
+      if (currentId !== null) editorActions.deselectElement();
+      return;
+    }
+
+    const nextId = String(rootEl.id);
+    if (currentId === nextId) return;
+    if (currentId !== null) editorActions.deselectElement();
+    editorActions.selectElement(nextId);
+  };
+
+  let unbindSceneSelection = null;
+
+  const unbindSceneSelectionHandlers = () => {
+    if (!unbindSceneSelection) return;
+    try { unbindSceneSelection(); } catch (error) { /* noop */ }
+    unbindSceneSelection = null;
+  };
+
+  /**
+   * Listener DOM sobre el canvas:
+   *  - evita que un arrastre de cámara (look-controls) cuente como clic,
+   *  - selecciona el elemento bajo el puntero con Raycaster propio,
+   *  - deselecciona al hacer clic en una zona vacía.
+   */
+  const bindSceneSelection = () => {
+    unbindSceneSelectionHandlers();
+
+    const scene = sceneEl;
+    const canvas = scene && scene.canvas;
+    if (!scene || !canvas) return;
+
+    let pointerDown = null;
+
+    const onPointerDown = (event) => {
+      // Un gesto nuevo invalida la marca del arrastre anterior del gizmo.
+      scene.__ctiGizmoDragEnded = false;
+
+      if (event.button !== undefined && event.button !== 0) {
+        pointerDown = null;
+        return;
+      }
+      pointerDown = { x: event.clientX, y: event.clientY };
+    };
+
+    const onCanvasClick = (event) => {
+      const down = pointerDown;
+      pointerDown = null;
+
+      if (disposed || !sceneReady || sceneEl !== scene) return;
+      if (event.button !== undefined && event.button !== 0) return;
+      if (!down) return;
+
+      // Arrastre (rotar cámara, seleccionar texto, etc.): no es un clic.
+      const moved = Math.hypot(event.clientX - down.x, event.clientY - down.y);
+      if (moved > 6) return;
+
+      if (isGizmoClickBlocked()) return;
+
+      applySceneSelection(pickSceneElement(event.clientX, event.clientY));
+    };
+
+    canvas.addEventListener('pointerdown', onPointerDown);
+    canvas.addEventListener('click', onCanvasClick);
+
+    unbindSceneSelection = () => {
+      canvas.removeEventListener('pointerdown', onPointerDown);
+      canvas.removeEventListener('click', onCanvasClick);
+    };
+  };
+
+  // ---------------------------------------------------------------------------
   // Escena A-Frame
   // ---------------------------------------------------------------------------
   const initScene = (targetSrc = currentTargetSrc) => {
@@ -763,6 +954,7 @@ export function EditorView() {
       applyPreviewMode(true);
       syncScene();
       syncGizmo();
+      bindSceneSelection();
     });
 
     // Si la cámara termina de iniciar estando en Preview, vuelve a pausarse
@@ -779,6 +971,7 @@ export function EditorView() {
 
   const restartScene = (targetSrc) => {
     if (sceneEl) sceneEl.__ctiPreviewMode = false;
+    unbindSceneSelectionHandlers();
     detachGizmo();
     clearTargetReference();
     teardownARScene(sceneEl, sceneWrapper, { removeContainer: false });
@@ -816,13 +1009,8 @@ export function EditorView() {
       event.stopPropagation();
       // Ignorar el click que A-Frame emite al soltar el ratón sobre un
       // objeto que estaba debajo del gizmo durante un arrastre.
-      if (sceneEl && (
-        sceneEl.__ctiGizmoDragging
-        || (sceneEl.__ctiGizmoDragEndedAt && Date.now() - sceneEl.__ctiGizmoDragEndedAt < 300)
-      )) {
-        return;
-      }
-      editorActions.selectElement(id);
+      if (isGizmoClickBlocked()) return;
+      applySceneSelection(root);
     });
 
     const visual = document.createElement(TAG_BY_TYPE[el.type] || 'a-entity');
@@ -950,6 +1138,10 @@ export function EditorView() {
           visual.setAttribute('align', 'center');
           entity.__editorProps.align = 'center';
         }
+        // La geometría SDF del texto es 2D: sin este raycast propio el
+        // raycaster de Three nunca intersecta `a-text` y no se puede
+        // seleccionar haciendo clic en la escena.
+        ensureTextRaycastable(visual);
         return;
       }
 
@@ -1140,6 +1332,38 @@ export function EditorView() {
   };
 
   /**
+   * Retira por completo el componente transform-controls de una entidad.
+   * A-Frame difiere `removeComponent()` cuando el componente aún no está
+   * inicializado: en ese caso dejaría un componente "zombi" en
+   * `entity.components` que impediría volver a adjuntar el gizmo más tarde.
+   */
+  const removeTransformControlsComponent = (entity) => {
+    if (!entity) return;
+
+    const component = entity.components && entity.components['transform-controls'];
+
+    if (!component) {
+      if (entity.hasAttribute && entity.hasAttribute('transform-controls')) {
+        try {
+          window.HTMLElement.prototype.removeAttribute.call(entity, 'transform-controls');
+        } catch (error) { /* noop */ }
+      }
+      return;
+    }
+
+    if (component.initialized) {
+      entity.removeAttribute('transform-controls');
+      return;
+    }
+
+    try { component.remove(); } catch (error) { /* noop */ }
+    try { delete entity.components['transform-controls']; } catch (error) { /* noop */ }
+    try {
+      window.HTMLElement.prototype.removeAttribute.call(entity, 'transform-controls');
+    } catch (error) { /* noop */ }
+  };
+
+  /**
    * Quita transform-controls de la entidad activa y limpia su listener.
    * El componente, al removerse, hace detach + dispose del gizmo.
    */
@@ -1157,9 +1381,7 @@ export function EditorView() {
     }
 
     try {
-      if (entity.components && entity.components['transform-controls']) {
-        entity.removeAttribute('transform-controls');
-      }
+      removeTransformControlsComponent(entity);
     } catch (error) {
       console.warn('[CTI-AR] No se pudo retirar el gizmo:', error);
     }
@@ -1201,14 +1423,19 @@ export function EditorView() {
 
     const mode = getTransformMode();
     const component = entity.components && entity.components['transform-controls'];
+    const componentReady = Boolean(component && component.initialized && component.controls);
 
-    if (!component) {
+    if (!componentReady) {
+      // Sin componente, aún sin inicializar o con controles nulos: limpiar
+      // cualquier resto (incluidos componentes zombis) y volver a adjuntarlo.
+      if (component) removeTransformControlsComponent(entity);
+
       if (activeGizmoEntity === entity && activeGizmoHandler) {
         entity.removeEventListener('object3DUpdated', activeGizmoHandler);
         activeGizmoHandler = null;
       }
 
-      const handler = createGizmoUpdateHandler(entity.id);
+      const handler = createGizmoUpdateHandler(String(entity.id));
       entity.addEventListener('object3DUpdated', handler);
       activeGizmoEntity = entity;
       activeGizmoHandler = handler;
@@ -1240,6 +1467,8 @@ export function EditorView() {
       // Evitar mostrar los elementos del proyecto anterior mientras llega la respuesta
       store.set('editorElements', []);
       store.set('selectedElementId', null);
+      store.set('brandName', '');
+      store.set('brandLogoUrl', '');
 
       try {
         const project = await getProject(projectId);
@@ -1247,6 +1476,8 @@ export function EditorView() {
 
         currentProject = project;
         currentTargetSrc = project.target_src || DEFAULT_TARGET_SRC;
+        store.set('brandName', typeof project.brand_name === 'string' ? project.brand_name : '');
+        store.set('brandLogoUrl', typeof project.brand_logo_url === 'string' ? project.brand_logo_url : '');
 
         const elements = Array.isArray(project.scene_data) ? project.scene_data : [];
         // Normalizar IDs a string: evita que un ID numérico antiguo no coincida
@@ -1264,6 +1495,8 @@ export function EditorView() {
       store.set('currentProjectId', null);
       store.set('editorElements', []);
       store.set('selectedElementId', null);
+      store.set('brandName', '');
+      store.set('brandLogoUrl', '');
     }
 
     if (disposed) return;
@@ -1329,6 +1562,7 @@ export function EditorView() {
     document.querySelectorAll('body > .modal-overlay').forEach((el) => el.remove());
 
     if (sceneEl) sceneEl.__ctiPreviewMode = false;
+    unbindSceneSelectionHandlers();
     detachGizmo();
     clearTargetReference();
 

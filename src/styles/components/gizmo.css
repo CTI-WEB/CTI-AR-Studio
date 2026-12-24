@@ -11,17 +11,18 @@
   gap: 0.35rem;
   max-width: 100%;
   padding: 0.45rem 0.6rem;
-  background: rgba(13, 18, 26, 0.9);
-  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: var(--canvas-glass-bg);
+  border: 1px solid var(--canvas-glass-border);
   border-radius: var(--radius-lg);
-  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.4);
-  color: #e6eef6;
-  backdrop-filter: blur(8px);
+  box-shadow: var(--canvas-glass-shadow);
+  color: var(--canvas-text);
+  -webkit-backdrop-filter: blur(10px);
+  backdrop-filter: blur(10px);
 }
 
 .gizmo-panel__title {
   margin-right: 0.2rem;
-  color: #8fa3b5;
+  color: var(--canvas-text-muted);
   font-size: var(--font-size-xs);
   font-weight: var(--font-weight-semibold);
   letter-spacing: 0.05em;
@@ -31,26 +32,27 @@
 .gizmo-panel__btn.btn {
   padding: 0.3rem 0.65rem;
   font-size: var(--font-size-xs);
-  transition: background 0.15s, border-color 0.15s, color 0.15s, opacity 0.15s;
+  transition: background-color 0.15s, border-color 0.15s, color 0.15s, opacity 0.15s;
 }
 
 .gizmo-panel .gizmo-panel__btn.btn--outline {
-  background: rgba(255, 255, 255, 0.05);
+  background: rgba(255, 255, 255, 0.06);
   border-color: rgba(255, 255, 255, 0.2);
-  color: #e6eef6;
+  color: var(--canvas-text);
 }
 
 .gizmo-panel .gizmo-panel__btn.btn--outline:hover:not(:disabled) {
-  background: rgba(255, 255, 255, 0.12);
+  background: rgba(255, 255, 255, 0.14);
   border-color: var(--color-primary);
-  color: #ffffff;
+  color: var(--color-primary);
 }
 
 .gizmo-panel .gizmo-panel__btn.btn--primary {
   background: var(--color-primary);
   border-color: var(--color-primary);
-  color: #ffffff;
+  color: var(--color-on-primary);
   font-weight: var(--font-weight-semibold);
+  box-shadow: none;
 }
 
 .gizmo-panel .gizmo-panel__btn.btn--primary:hover:not(:disabled) {
@@ -61,13 +63,13 @@
 .gizmo-panel .gizmo-panel__deselect.btn--ghost {
   background: transparent;
   border-color: transparent;
-  color: #a9bccd;
+  color: var(--canvas-text-muted);
 }
 
 .gizmo-panel .gizmo-panel__deselect.btn--ghost:hover:not(:disabled) {
-  background: rgba(255, 255, 255, 0.09);
+  background: rgba(255, 255, 255, 0.1);
   border-color: rgba(255, 255, 255, 0.16);
-  color: #ffffff;
+  color: var(--canvas-text);
 }
 
 .gizmo-panel__btn.btn:disabled {
@@ -77,7 +79,7 @@
 
 .gizmo-panel__hint {
   flex-basis: 100%;
-  color: #9db0c2;
+  color: var(--canvas-text-muted);
   font-size: var(--font-size-xs);
   line-height: 1.35;
 }

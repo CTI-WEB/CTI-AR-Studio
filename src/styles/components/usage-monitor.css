@@ -1,0 +1,173 @@
+/* ============================================
+   Monitor de uso de recursos (Dashboard) · Glass
+   ============================================ */
+.usage-monitor {
+  margin-top: var(--space-6);
+  padding: var(--space-6);
+  background: var(--glass-bg);
+  -webkit-backdrop-filter: blur(10px);
+  backdrop-filter: blur(10px);
+  border: 1px solid var(--glass-border);
+  border-radius: var(--radius-2xl);
+  box-shadow: var(--glass-shadow), var(--glass-highlight);
+  color: var(--text-primary);
+}
+
+.usage-monitor__header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: var(--space-3);
+  margin-bottom: var(--space-5);
+}
+
+.usage-monitor__title {
+  font-size: var(--font-size-xl);
+  font-weight: var(--font-weight-semibold);
+  letter-spacing: -0.01em;
+  color: var(--text-primary);
+}
+
+.usage-monitor__subtitle {
+  margin-top: var(--space-1);
+  font-size: var(--font-size-sm);
+  color: var(--text-tertiary);
+}
+
+.usage-monitor__badge {
+  display: inline-flex;
+  align-items: center;
+  padding: var(--space-1) var(--space-3);
+  background: var(--accent-soft);
+  border: 1px solid var(--accent-border);
+  border-radius: var(--radius-full);
+  color: var(--color-primary-text);
+  font-size: var(--font-size-xs);
+  font-weight: var(--font-weight-semibold);
+  white-space: nowrap;
+}
+
+.usage-monitor__grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+  gap: var(--space-4);
+}
+
+.usage-card {
+  --usage-level-color: var(--color-primary);
+  --usage-level-soft: var(--accent-soft);
+  --usage-level-text: var(--color-primary-text);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  padding: var(--space-5);
+  background: var(--glass-bg-soft);
+  border: 1px solid var(--glass-border);
+  border-radius: var(--radius-xl);
+  box-shadow: var(--glass-highlight);
+}
+
+/* Colores semánticos del almacenamiento */
+.usage-card[data-level="ok"] {
+  --usage-level-color: #2f9e6b;
+  --usage-level-soft: rgba(47, 158, 107, 0.14);
+  --usage-level-text: #1f7a50;
+}
+
+.usage-card[data-level="warn"] {
+  --usage-level-color: #d99a1c;
+  --usage-level-soft: rgba(217, 154, 28, 0.16);
+  --usage-level-text: #8a6100;
+}
+
+.usage-card[data-level="danger"] {
+  --usage-level-color: var(--color-error);
+  --usage-level-soft: var(--error-soft);
+  --usage-level-text: var(--color-error-hover);
+}
+
+[data-theme="dark"] .usage-card[data-level="ok"] {
+  --usage-level-color: #4fd39b;
+  --usage-level-soft: rgba(79, 211, 155, 0.16);
+  --usage-level-text: #86efac;
+}
+
+[data-theme="dark"] .usage-card[data-level="warn"] {
+  --usage-level-color: #f0c05a;
+  --usage-level-soft: rgba(240, 192, 90, 0.16);
+  --usage-level-text: #f8d58d;
+}
+
+[data-theme="dark"] .usage-card[data-level="danger"] {
+  --usage-level-color: #ff8080;
+  --usage-level-soft: rgba(255, 128, 128, 0.16);
+  --usage-level-text: #ffb3b3;
+}
+
+.usage-card__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+}
+
+.usage-card__label {
+  font-size: var(--font-size-sm);
+  font-weight: var(--font-weight-semibold);
+  color: var(--text-secondary);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.usage-card__percent {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.15rem 0.55rem;
+  background: var(--usage-level-soft);
+  border-radius: var(--radius-full);
+  color: var(--usage-level-text);
+  font-size: var(--font-size-xs);
+  font-weight: var(--font-weight-semibold);
+  line-height: 1.4;
+}
+
+.usage-card__value {
+  font-size: var(--font-size-lg);
+  font-weight: var(--font-weight-semibold);
+  line-height: 1.35;
+  color: var(--text-primary);
+}
+
+.usage-card__hint {
+  margin-top: auto;
+  font-size: var(--font-size-xs);
+  line-height: 1.45;
+  color: var(--text-tertiary);
+}
+
+.usage-progress {
+  width: 100%;
+  height: 10px;
+  overflow: hidden;
+  background: var(--bg-tertiary);
+  border-radius: var(--radius-full);
+  box-shadow: inset 0 1px 3px var(--shadow-color);
+}
+
+.usage-progress__fill {
+  width: 0%;
+  height: 100%;
+  background: var(--usage-level-color);
+  border-radius: inherit;
+  transition: width 0.45s ease, background-color 0.3s ease;
+}
+
+.usage-card.is-error .usage-card__value {
+  color: var(--color-error);
+}
+
+.usage-card.is-error .usage-card__percent {
+  background: var(--error-soft);
+  color: var(--color-error);
+}

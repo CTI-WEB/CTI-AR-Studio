@@ -1,5 +1,5 @@
 import { store } from '@core/Store';
-import { saveProjectScene } from '@core/database';
+import { saveProjectScene, saveProjectBranding } from '@core/database';
 import { cleanupAnimationTree } from '@utils/arAnimations';
 
 // Inicializar estado del editor si no existe
@@ -11,6 +11,14 @@ if (!store.get('selectedElementId')) {
 }
 if (store.get('currentProjectId') === undefined) {
   store.set('currentProjectId', null);
+}
+
+// Configuración de marca del proyecto (Splash Screen del Player).
+if (typeof store.get('brandName') !== 'string') {
+  store.set('brandName', '');
+}
+if (typeof store.get('brandLogoUrl') !== 'string') {
+  store.set('brandLogoUrl', '');
 }
 
 // Preferencia de "Modo Preview" (edición libre sin target físico).
@@ -133,14 +141,60 @@ const persist = () => {
 };
 
 /**
+ * Guarda brand_name y brand_logo_url del proyecto en Supabase.
+ * @returns {Promise<object|null>}
+ */
+export function saveProjectBrandingConfig() {
+  const projectId = store.get('currentProjectId') || getProjectIdFromUrl();
+  if (!projectId) return Promise.resolve(null);
+
+  const brandName = store.get('brandName') || '';
+  const brandLogoUrl = store.get('brandLogoUrl') || '';
+
+  saveQueue = saveQueue
+    .catch(() => {})
+    .then(() => saveProjectBranding(projectId, { brandName, brandLogoUrl }))
+    .catch((error) => {
+      console.error('Error guardando la marca del proyecto en Supabase:', error);
+      throw error;
+    });
+
+  return saveQueue;
+}
+
+let brandingTimer = null;
+
+const persistBranding = () => {
+  if (brandingTimer) clearTimeout(brandingTimer);
+
+  brandingTimer = setTimeout(() => {
+    brandingTimer = null;
+    saveProjectBrandingConfig().catch(() => {
+      // El error ya se registró en consola dentro de saveProjectBrandingConfig
+    });
+  }, 400);
+};
+
+/**
  * Fuerza el guardado pendiente (por ejemplo, al salir del editor).
  * @returns {Promise<object|null>}
  */
 export function flushSave() {
-  if (!persistTimer) return saveQueue;
-  clearTimeout(persistTimer);
-  persistTimer = null;
-  return saveProject();
+  const pending = [];
+
+  if (persistTimer) {
+    clearTimeout(persistTimer);
+    persistTimer = null;
+    pending.push(saveProject());
+  }
+
+  if (brandingTimer) {
+    clearTimeout(brandingTimer);
+    brandingTimer = null;
+    pending.push(saveProjectBrandingConfig());
+  }
+
+  return pending.length ? Promise.all(pending) : saveQueue;
 }
 
 export const editorActions = {
@@ -166,7 +220,8 @@ export const editorActions = {
         height: 0.9, 
         autoplay: true, 
         loop: true,
-        fitMode: 'stretch',
+        // Los videos usan siempre cover (Pure Crop): nunca se estiran.
+        fitMode: 'cover',
         cropZoom: 1,
         // Máscara de forma y recorte manual (fracción 0..1 por borde)
         mask: 'square',
@@ -228,6 +283,30 @@ export const editorActions = {
 
   selectElement: (id) => {
     store.set('selectedElementId', id);
+  },
+
+  deselectElement: () => {
+    store.set('selectedElementId', null);
+  },
+
+  /**
+   * Nombre de marca mostrado en el Splash Screen del Player.
+   * Se persiste con debounce en projects.brand_name.
+   */
+  setBrandName: (name) => {
+    const value = typeof name === 'string' ? name : '';
+    store.set('brandName', value);
+    persistBranding();
+  },
+
+  /**
+   * URL pública del logo de marca subido a ar-assets. Se persiste con debounce
+   * en projects.brand_logo_url.
+   */
+  setBrandLogoUrl: (url) => {
+    const value = typeof url === 'string' ? url : '';
+    store.set('brandLogoUrl', value);
+    persistBranding();
   },
 
   /**

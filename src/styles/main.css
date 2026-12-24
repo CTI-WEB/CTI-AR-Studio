@@ -1,3 +1,4 @@
+@import './variables.css';
 @import './tokens/colors.css';
 @import './tokens/typography.css';
 @import './tokens/spacing.css';
@@ -6,13 +7,53 @@
 @import './base/reset.css';
 @import './base/base.css';
 @import './layout/app-shell.css';
+@import './components/sidebar.css';
 @import './components/button.css';
 @import './components/card.css';
 @import './components/inspector.css';
 @import './components/modal.css';
 @import './components/player.css';
 @import './components/gizmo.css';
+@import './components/usage-monitor.css';
 @import './animations.css';
+
+/* ============================================
+   Ajustes globales · nueva paleta Glass + Neumorphism
+   Fondo, texto y foco unificados en todo el sitio.
+   ============================================ */
+html {
+  background-color: var(--bg-primary);
+}
+
+body {
+  min-height: 100vh;
+  color: var(--text-primary);
+  background: var(--app-background);
+  background-attachment: fixed;
+  transition: background-color 0.25s ease, color 0.25s ease;
+}
+
+::selection {
+  background: var(--color-primary);
+  color: var(--color-on-primary);
+}
+
+:where(button, a, input, select, textarea, [tabindex]):focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
+input::placeholder,
+textarea::placeholder {
+  color: var(--text-tertiary);
+  opacity: 0.85;
+}
+
+select option {
+  background: var(--bg-secondary);
+  color: var(--text-primary);
+}
+
 /* ============================================
    AR CAMERA FIX - FORZAR VISIBILIDAD DE WEBCAM
    ============================================ */
@@ -70,14 +111,16 @@ body.ar-preview-mode .mindar-ui-overlay {
   bottom: 1rem;
   z-index: 11;
   align-items: center;
-  padding: 0.35rem 0.7rem;
-  background: rgba(74, 144, 226, 0.18);
-  border: 1px solid rgba(74, 144, 226, 0.6);
+  padding: 0.4rem 0.8rem;
+  background: var(--canvas-glass-bg);
+  border: 1px solid var(--accent-border);
   border-radius: 999px;
-  color: #cfe3ff;
+  box-shadow: var(--canvas-glass-shadow);
+  color: var(--color-primary);
   font-size: var(--font-size-xs);
-  font-weight: var(--font-weight-medium);
+  font-weight: var(--font-weight-semibold);
   letter-spacing: 0.02em;
   pointer-events: none;
-  backdrop-filter: blur(6px);
+  -webkit-backdrop-filter: blur(10px);
+  backdrop-filter: blur(10px);
 }

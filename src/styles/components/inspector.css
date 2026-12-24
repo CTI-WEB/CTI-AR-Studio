@@ -1,17 +1,140 @@
 /* ============================================
-   Inspector de propiedades del Editor
+   Editor AR · layout, toolbar e inspector
    ============================================ */
-.inspector-list {
+.editor-layout {
   display: flex;
+  height: calc(100vh - 112px);
+  gap: 0;
+  overflow: hidden;
+  background: var(--bg-secondary);
+  border: 1px solid var(--glass-border);
+  border-radius: var(--radius-2xl);
+  box-shadow: var(--glass-shadow), var(--glass-highlight);
+}
+
+.editor-canvas {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  background: #050607;
+}
+
+/* Toolbar flotante del Editor: glass oscuro legible sobre el lienzo AR */
+.editor-toolbar {
+  position: absolute;
+  top: 1rem;
+  left: 1rem;
+  z-index: 10;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+  max-width: calc(100% - 2rem);
+  padding: 0.55rem;
+  background: var(--canvas-glass-bg);
+  -webkit-backdrop-filter: blur(12px) saturate(140%);
+  backdrop-filter: blur(12px) saturate(140%);
+  border: 1px solid var(--canvas-glass-border);
+  border-radius: var(--radius-2xl);
+  box-shadow: var(--canvas-glass-shadow), var(--glass-highlight);
+  color: var(--canvas-text);
+}
+
+.editor-toolbar .btn--outline,
+.editor-toolbar .btn--ghost {
+  background: rgba(255, 255, 255, 0.06);
+  border-color: rgba(255, 255, 255, 0.22);
+  color: var(--canvas-text);
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+
+.editor-toolbar .btn--outline:hover:not(:disabled),
+.editor-toolbar .btn--ghost:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.14);
+  border-color: var(--color-primary);
+  color: var(--color-primary);
+}
+
+.editor-toolbar .btn:focus-visible {
+  outline-color: var(--color-primary);
+}
+
+/* El panel de gizmo vive dentro de la toolbar: se integra sin doble cristal */
+.editor-toolbar .gizmo-panel {
+  flex-basis: 100%;
+  max-width: 100%;
+  padding: 0.45rem 0.15rem 0.1rem;
+  background: transparent;
+  border: 0;
+  border-top: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 0;
+  box-shadow: none;
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+
+/* Inspector de propiedades del Editor */
+.inspector-panel {
+  display: flex;
+  flex: 0 0 300px;
+  flex-direction: column;
+  width: 300px;
+  min-width: 0;
+  padding: var(--space-5) var(--space-4);
+  overflow-y: auto;
+  background: var(--glass-bg-strong);
+  -webkit-backdrop-filter: var(--glass-blur-strong);
+  backdrop-filter: var(--glass-blur-strong);
+  border-left: 1px solid var(--glass-border);
+  color: var(--text-primary);
+}
+
+.inspector-panel > h3 {
+  margin-bottom: var(--space-4);
+  color: var(--text-primary);
+  font-size: var(--font-size-lg);
+  font-weight: var(--font-weight-semibold);
+  letter-spacing: -0.01em;
+}
+
+.inspector-list {
+  position: sticky;
+  top: 0;
+  z-index: 4;
+  display: flex;
+  flex-shrink: 0;
   flex-direction: column;
   gap: var(--space-1);
-  max-height: 220px;
+  max-height: 240px;
   margin-bottom: var(--space-4);
+  padding: var(--space-3);
   overflow-y: auto;
+  overscroll-behavior: contain;
+  background: var(--glass-bg-strong);
+  -webkit-backdrop-filter: var(--glass-blur);
+  backdrop-filter: var(--glass-blur);
+  border: 1px solid var(--glass-border);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--glass-highlight);
+  scrollbar-width: thin;
+  scrollbar-color: var(--glass-border-strong) transparent;
+}
+
+.inspector-list::-webkit-scrollbar {
+  width: 8px;
+}
+
+.inspector-list::-webkit-scrollbar-thumb {
+  background: var(--glass-border-strong);
+  border: 2px solid transparent;
+  border-radius: 999px;
+  background-clip: content-box;
 }
 
 .inspector-list__label {
-  margin-bottom: var(--space-2);
+  margin-bottom: var(--space-1);
   color: var(--text-tertiary);
   font-size: var(--font-size-xs);
   font-weight: var(--font-weight-semibold);
@@ -27,28 +150,53 @@
 .inspector-item {
   display: flex;
   align-items: center;
-  justify-content: space-between;
+  justify-content: flex-start;
   gap: var(--space-2);
   width: 100%;
+  min-height: 40px;
   padding: var(--space-2) var(--space-3);
-  background: var(--bg-primary);
-  border: 1px solid var(--border-primary);
+  background: var(--input-bg);
+  -webkit-backdrop-filter: var(--glass-blur);
+  backdrop-filter: var(--glass-blur);
+  border: 1px solid var(--glass-border);
   border-radius: var(--radius-md);
+  box-shadow: var(--glass-highlight);
   color: var(--text-secondary);
+  font-family: inherit;
   font-size: var(--font-size-sm);
   text-align: left;
   cursor: pointer;
+  transition: border-color 0.2s ease, color 0.2s ease, background-color 0.2s ease,
+    box-shadow 0.2s ease;
 }
 
 .inspector-item:hover {
   border-color: var(--color-primary);
+  background: var(--glass-bg-hover);
   color: var(--text-primary);
+}
+
+.inspector-item:focus-visible {
+  outline: none;
+  border-color: var(--color-primary);
+  box-shadow: 0 0 0 3px var(--accent-ring);
 }
 
 .inspector-item.is-active {
   border-color: var(--color-primary);
-  background: var(--bg-tertiary);
+  background: var(--accent-soft);
   color: var(--text-primary);
+  box-shadow: inset 3px 0 0 var(--color-primary), inset 0 0 0 1px var(--accent-border);
+}
+
+.inspector-item__icon {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  font-size: 0.875rem;
+  line-height: 1;
 }
 
 .inspector-item__type {
@@ -83,18 +231,19 @@
   justify-content: center;
   width: 34px;
   background: transparent;
-  border: 1px solid var(--border-primary);
+  border: 1px solid var(--glass-border);
   border-radius: var(--radius-md);
   color: var(--text-tertiary);
   font-size: 18px;
   line-height: 1;
   cursor: pointer;
+  transition: border-color 0.2s ease, color 0.2s ease, background-color 0.2s ease;
 }
 
 .inspector-item__delete:hover {
   color: var(--color-error);
-  border-color: var(--color-error);
-  background: rgba(214, 69, 69, 0.08);
+  border-color: var(--error-border);
+  background: var(--error-soft);
 }
 
 .inspector-thumb {
@@ -103,7 +252,7 @@
   height: 28px;
   object-fit: cover;
   background: var(--bg-tertiary);
-  border: 1px solid var(--border-primary);
+  border: 1px solid var(--glass-border);
   border-radius: var(--radius-sm);
 }
 
@@ -125,7 +274,7 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  color: var(--color-primary);
+  color: var(--color-primary-text);
   font-size: var(--font-size-sm);
   font-weight: var(--font-weight-semibold);
 }
@@ -138,7 +287,7 @@
 .inspector-section {
   margin-top: var(--space-4);
   padding-top: var(--space-4);
-  border-top: 1px solid var(--border-primary);
+  border-top: 1px solid var(--glass-border);
 }
 
 .inspector-section__title {
@@ -175,17 +324,48 @@
 .inspector-field input,
 .inspector-field select {
   width: 100%;
-  padding: var(--space-2);
-  background: var(--bg-primary);
-  border: 1px solid var(--border-primary);
+  padding: var(--space-2) var(--space-3);
+  background: var(--input-bg);
+  border: 1px solid var(--input-border);
   border-radius: var(--radius-md);
   color: var(--text-primary);
   font-size: var(--font-size-sm);
+  transition: border-color 0.2s ease, box-shadow 0.2s ease, background-color 0.2s ease;
+}
+
+.inspector-field input:hover,
+.inspector-field select:hover {
+  border-color: var(--glass-border-strong);
+}
+
+.inspector-field input:focus,
+.inspector-field select:focus {
+  outline: none;
+  border-color: var(--color-primary);
+  background: var(--input-bg-focus);
+  box-shadow: 0 0 0 3px var(--accent-ring);
+}
+
+.inspector-field input[type="color"] {
+  height: 38px;
+  padding: 3px;
+  cursor: pointer;
 }
 
 .inspector-field input[type="range"] {
+  height: 22px;
   padding: 0;
+  background: transparent;
+  border: 0;
+  box-shadow: none;
   accent-color: var(--color-primary);
+  cursor: pointer;
+}
+
+.inspector-field input[type="range"]:focus {
+  background: transparent;
+  border: 0;
+  box-shadow: none;
 }
 
 .inspector-checkbox {
@@ -193,13 +373,24 @@
   align-items: center;
   gap: var(--space-2);
   margin: var(--space-2) 0;
+  padding: var(--space-2) var(--space-3);
+  background: var(--glass-bg-soft);
+  border: 1px solid var(--glass-border);
+  border-radius: var(--radius-md);
   color: var(--text-secondary);
   font-size: var(--font-size-sm);
   cursor: pointer;
+  transition: border-color 0.2s ease, background-color 0.2s ease;
+}
+
+.inspector-checkbox:hover {
+  border-color: var(--glass-border-strong);
+  background: var(--accent-soft);
 }
 
 .inspector-checkbox input {
   width: auto;
+  accent-color: var(--color-primary);
 }
 
 .inspector-button {
@@ -222,7 +413,7 @@
   margin-bottom: var(--space-2);
   overflow: hidden;
   background: var(--bg-primary);
-  border: 1px solid var(--border-primary);
+  border: 1px solid var(--glass-border);
   border-radius: var(--radius-md);
 }
 
@@ -253,6 +444,34 @@
   display: none;
 }
 
+.inspector-brand-preview {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 68px;
+  margin-bottom: var(--space-2);
+  padding: var(--space-3);
+  background: var(--glass-bg-soft);
+  border: 1px solid var(--glass-border);
+  border-radius: var(--radius-md);
+}
+
+.inspector-brand-preview[hidden] {
+  display: none;
+}
+
+.inspector-brand-logo {
+  display: block;
+  max-width: 100%;
+  max-height: 96px;
+  object-fit: contain;
+  border-radius: var(--radius-sm);
+}
+
+.inspector-brand-field .inspector-button {
+  margin-bottom: var(--space-2);
+}
+
 .inspector-file {
   display: none;
 }
@@ -261,7 +480,7 @@
   margin: var(--space-2) 0;
   color: var(--text-tertiary);
   font-size: var(--font-size-xs);
-  line-height: 1.4;
+  line-height: 1.45;
   word-break: break-word;
 }
 
@@ -269,8 +488,8 @@
 .inspector-preview-toggle {
   margin: 0 0 var(--space-1);
   padding: var(--space-2) var(--space-3);
-  background: var(--bg-primary);
-  border: 1px solid var(--border-primary);
+  background: var(--accent-soft);
+  border: 1px solid var(--glass-border);
   border-radius: var(--radius-md);
   user-select: none;
 }
@@ -285,8 +504,8 @@
 
 /* Checkbox de referencia visual del target (solo Modo Preview) */
 .inspector-reference-toggle {
-  margin: 0 0 var(--space-1);
-  padding: 0 var(--space-3);
+  margin: var(--space-2) 0 var(--space-1);
+  padding: var(--space-2) var(--space-3);
   user-select: none;
 }
 
@@ -329,14 +548,15 @@
   gap: 4px;
   min-width: 0;
   padding: var(--space-2) 2px;
-  background: var(--bg-primary);
-  border: 1px solid var(--border-primary);
+  background: var(--glass-bg-soft);
+  border: 1px solid var(--glass-border);
   border-radius: var(--radius-md);
   color: var(--text-secondary);
   font-size: 0.625rem;
   line-height: 1.1;
   cursor: pointer;
-  transition: border-color 0.2s ease, color 0.2s ease, background 0.2s ease;
+  transition: border-color 0.2s ease, color 0.2s ease, background-color 0.2s ease,
+    box-shadow 0.2s ease;
 }
 
 .video-mask-option:hover {
@@ -346,8 +566,9 @@
 
 .video-mask-option.is-active {
   border-color: var(--color-primary);
-  background: var(--bg-tertiary);
-  color: var(--color-primary);
+  background: var(--accent-soft);
+  color: var(--color-primary-text);
+  box-shadow: inset 0 0 0 1px var(--accent-border);
 }
 
 .video-mask-option svg {

@@ -12,26 +12,34 @@
 }
 
 /* ============================================
-   Cards
+   Tarjetas de Proyectos · Glassmorphism
+   En modo oscuro el fondo es rgba(255, 255, 255, 0.1);
+   en modo claro se aclara para conservar contraste y legibilidad.
    ============================================ */
 .card {
+  position: relative;
   display: flex;
   flex-direction: column;
   justify-content: space-between;
   gap: var(--space-5);
   min-width: 0;
   padding: var(--space-6);
-  background: var(--bg-secondary);
-  border: 1px solid var(--border-primary);
-  border-radius: var(--radius-xl);
-  box-shadow: var(--shadow-sm);
-  transition: transform 0.2s ease, box-shadow 0.2s ease, border-color 0.2s ease;
+  background: var(--glass-bg, rgba(255, 255, 255, 0.1));
+  -webkit-backdrop-filter: blur(10px);
+  backdrop-filter: blur(10px);
+  border: 1px solid var(--glass-border);
+  border-radius: var(--radius-2xl);
+  box-shadow: var(--glass-shadow), var(--glass-highlight);
+  color: var(--text-primary);
+  transition: transform 0.25s ease, box-shadow 0.25s ease, border-color 0.25s ease,
+    background-color 0.25s ease;
 }
 
 .card:hover {
-  transform: translateY(-2px);
-  border-color: var(--color-primary);
-  box-shadow: var(--shadow-md);
+  transform: translateY(-3px);
+  background: var(--glass-bg-hover);
+  border-color: var(--glass-border-strong);
+  box-shadow: var(--glass-shadow-hover), var(--glass-highlight);
 }
 
 .card__body {
@@ -45,6 +53,7 @@
   font-size: var(--font-size-lg);
   font-weight: var(--font-weight-semibold);
   color: var(--text-primary);
+  letter-spacing: -0.01em;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -64,7 +73,7 @@
 /* Acción principal de la tarjeta: siempre visible y destacada */
 .card__target-btn {
   border-color: var(--color-primary);
-  color: var(--color-primary);
+  color: var(--color-primary-text);
   font-weight: var(--font-weight-semibold);
 }
 
@@ -72,7 +81,7 @@
 .card__target-btn:focus-visible {
   background: var(--color-primary);
   border-color: var(--color-primary);
-  color: #ffffff;
+  color: var(--color-on-primary);
 }
 
 /* Contador de escaneos (botón que abre el historial de los últimos 10) */
@@ -83,27 +92,27 @@
   align-self: flex-start;
   margin-top: var(--space-2);
   padding: var(--space-1) var(--space-3);
-  background: var(--bg-primary);
-  border: 1px solid var(--border-primary);
+  background: var(--accent-soft);
+  border: 1px solid var(--glass-border);
   border-radius: var(--radius-full);
   color: var(--text-secondary);
   font: inherit;
   font-size: var(--font-size-sm);
-  font-weight: 500;
+  font-weight: var(--font-weight-medium);
   line-height: 1.4;
   cursor: pointer;
-  transition: border-color 0.2s ease, color 0.2s ease, background 0.2s ease;
+  transition: border-color 0.2s ease, color 0.2s ease, background-color 0.2s ease;
 }
 
 .card__scans:hover,
 .card__scans:focus-visible {
   border-color: var(--color-primary);
-  color: var(--text-primary);
-  background: var(--bg-secondary);
+  color: var(--color-primary-text);
+  background: var(--accent-soft-hover);
 }
 
 .card__scans:focus-visible {
-  outline: 2px solid var(--color-primary);
+  outline: 2px solid var(--focus-ring);
   outline-offset: 2px;
 }
 
@@ -111,6 +120,84 @@
   font-size: 0.95em;
   line-height: 1;
 }
+
+/* ============================================
+   Dashboard: bienvenida, estadísticas y proyectos
+   ============================================ */
+.dashboard-welcome {
+  position: relative;
+  padding: var(--space-6);
+  overflow: hidden;
+  background: var(--glass-bg);
+  -webkit-backdrop-filter: blur(10px);
+  backdrop-filter: blur(10px);
+  border: 1px solid var(--glass-border);
+  border-radius: var(--radius-2xl);
+  box-shadow: var(--glass-shadow), var(--glass-highlight);
+  color: var(--text-primary);
+}
+
+.dashboard-welcome::before {
+  content: '';
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: 4px;
+  background: linear-gradient(180deg, var(--color-primary), var(--color-secondary));
+}
+
+.dashboard-welcome__title {
+  font-size: var(--font-size-xl);
+  font-weight: var(--font-weight-semibold);
+  letter-spacing: -0.01em;
+  color: var(--text-primary);
+}
+
+.dashboard-welcome__text {
+  margin-top: var(--space-2);
+  color: var(--text-secondary);
+  font-size: var(--font-size-base);
+}
+
+.dashboard-stats {
+  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+  margin-top: var(--space-6);
+}
+
+.stat-card {
+  padding: var(--space-5) var(--space-6);
+  background: var(--glass-bg);
+  -webkit-backdrop-filter: blur(10px);
+  backdrop-filter: blur(10px);
+  border: 1px solid var(--glass-border);
+  border-radius: var(--radius-xl);
+  box-shadow: var(--glass-shadow), var(--glass-highlight);
+  transition: transform 0.2s ease, border-color 0.2s ease, background-color 0.2s ease;
+}
+
+.stat-card:hover {
+  transform: translateY(-2px);
+  background: var(--glass-bg-hover);
+  border-color: var(--glass-border-strong);
+}
+
+.stat-card__label {
+  font-size: var(--font-size-sm);
+  color: var(--text-tertiary);
+}
+
+.stat-card__value {
+  display: block;
+  margin-top: var(--space-2);
+  font-size: 2rem;
+  font-weight: var(--font-weight-bold);
+  line-height: 1.1;
+  letter-spacing: -0.02em;
+  color: var(--color-primary-text);
+  font-variant-numeric: tabular-nums;
+}
+
+.stat-card__value--secondary { color: var(--color-secondary-text); }
+.stat-card__value--info { color: var(--text-primary); }
 
 /* ============================================
    Sección de proyectos del Dashboard
@@ -128,6 +215,7 @@
   font-size: var(--font-size-xl);
   font-weight: var(--font-weight-semibold);
   color: var(--text-primary);
+  letter-spacing: -0.01em;
 }
 
 .projects-section__hint {
@@ -174,9 +262,12 @@
   padding: var(--space-8);
   text-align: center;
   color: var(--text-secondary);
-  background: var(--bg-secondary);
+  background: var(--glass-bg-soft);
+  -webkit-backdrop-filter: blur(10px);
+  backdrop-filter: blur(10px);
   border: 1px dashed var(--border-secondary);
-  border-radius: var(--radius-xl);
+  border-radius: var(--radius-2xl);
+  box-shadow: var(--glass-highlight);
 }
 
 .state-message--loading {
@@ -189,6 +280,6 @@
 
 .state-message--error {
   color: var(--color-error);
-  border-color: var(--color-error);
-  background: rgba(214, 69, 69, 0.06);
+  border-color: var(--error-border);
+  background: var(--error-soft);
 }
