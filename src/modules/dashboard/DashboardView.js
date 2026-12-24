@@ -56,7 +56,7 @@ const getStorageLevel = (ratio) => {
 };
 
 export function DashboardView() {
-  const content = createElement('div');
+  const content = createElement('div', { classNames: ['dashboard'] });
 
   let projects = [];
   let disposed = false;
@@ -259,6 +259,13 @@ export function DashboardView() {
     else renderProjectCountError(countResult.reason);
   };
 
+  // Sección inferior del Dashboard: estadísticas + proyectos recientes.
+  // En móvil ocupa su propia fila dentro del grid de `.dashboard`.
+  const projectsSection = createElement('section', {
+    classNames: ['dashboard-projects'],
+    attributes: { 'aria-labelledby': 'dashboard-projects-title' }
+  });
+
   // Grid de Estadísticas
   const statsGrid = createElement('div', { classNames: ['grid', 'dashboard-stats'] });
 
@@ -280,12 +287,13 @@ export function DashboardView() {
     statsGrid.appendChild(card);
   });
   renderStats();
-  content.appendChild(statsGrid);
+  projectsSection.appendChild(statsGrid);
 
   // Sección de proyectos recientes
   const projectsHeader = createElement('div', { classNames: ['projects-section__header'] });
   projectsHeader.appendChild(createElement('h2', {
     classNames: ['projects-section__title'],
+    attributes: { id: 'dashboard-projects-title' },
     content: 'Mis Proyectos'
   }));
 
@@ -303,10 +311,11 @@ export function DashboardView() {
   viewAllBtn.title = 'Ir al listado completo de proyectos';
   projectsTools.append(projectsHint, viewAllBtn);
   projectsHeader.appendChild(projectsTools);
-  content.appendChild(projectsHeader);
+  projectsSection.appendChild(projectsHeader);
 
   const projectsGrid = createElement('div', { classNames: ['grid', 'grid--cards'] });
-  content.appendChild(projectsGrid);
+  projectsSection.appendChild(projectsGrid);
+  content.appendChild(projectsSection);
 
   const renderState = (message, type) => {
     projectsGrid.innerHTML = '';

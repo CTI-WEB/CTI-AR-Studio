@@ -37,6 +37,14 @@ const TARGET_REFERENCE_PLACEHOLDER_BASE_OPACITY = 0.35;
 // Distancia de la cámara en Modo Preview (los elementos viven en z≈0)
 const PREVIEW_CAMERA_POSITION = '0 0 2';
 
+// UX móvil del Editor (< 768px)
+const EDITOR_MOBILE_QUERY = '(max-width: 768px)';
+const MOBILE_GIZMO_FACTOR = 1.5;
+const PREVIEW_CAMERA_FOV = 60;
+const PREVIEW_CAMERA_FOV_MIN = 25;
+const PREVIEW_CAMERA_FOV_MAX = 95;
+const KEYBOARD_OPEN_THRESHOLD_PX = 140;
+
 export function EditorView() {
   const mainContainer = createElement('div', {
     classNames: ['editor-layout']
@@ -62,6 +70,14 @@ export function EditorView() {
   let disposed = false;
   let currentTargetSrc = DEFAULT_TARGET_SRC;
   let currentProject = null;
+
+  const mobileQuery = window.matchMedia(EDITOR_MOBILE_QUERY);
+  let inspectorPanel = null;
+  let centerCameraBtn = null;
+  let editingProperty = false;
+  let keyboardIsOpen = false;
+  let listOnlyMode = false;
+  let pinchState = null;
 
   // Plano 2D de referencia del target (solo guía visual en Modo Preview)
   let targetRefRoot = null;
@@ -607,15 +623,19 @@ export function EditorView() {
   const toolbar = createElement('div', {
     classNames: ['editor-toolbar']
   });
+  const toolbarActions = createElement('div', {
+    classNames: ['editor-toolbar__actions']
+  });
+  toolbar.appendChild(toolbarActions);
 
-  toolbar.appendChild(Button({ variant: 'primary', size: 'sm', label: '+ Cubo', onClick: () => editorActions.addElement('box') }));
-  toolbar.appendChild(Button({ variant: 'primary', size: 'sm', label: '+ Texto', onClick: () => editorActions.addElement('text') }));
-  toolbar.appendChild(Button({ variant: 'primary', size: 'sm', label: '+ Imagen', onClick: () => editorActions.addElement('image') }));
-  toolbar.appendChild(Button({ variant: 'primary', size: 'sm', label: '+ Video', onClick: () => editorActions.addElement('video') }));
-  toolbar.appendChild(Button({ variant: 'primary', size: 'sm', label: '+ Lottie', onClick: () => editorActions.addElement('lottie') }));
+  toolbarActions.appendChild(Button({ variant: 'primary', size: 'sm', label: '+ Cubo', onClick: () => editorActions.addElement('box') }));
+  toolbarActions.appendChild(Button({ variant: 'primary', size: 'sm', label: '+ Texto', onClick: () => editorActions.addElement('text') }));
+  toolbarActions.appendChild(Button({ variant: 'primary', size: 'sm', label: '+ Imagen', onClick: () => editorActions.addElement('image') }));
+  toolbarActions.appendChild(Button({ variant: 'primary', size: 'sm', label: '+ Video', onClick: () => editorActions.addElement('video') }));
+  toolbarActions.appendChild(Button({ variant: 'primary', size: 'sm', label: '+ Lottie', onClick: () => editorActions.addElement('lottie') }));
   const modelBtn = Button({ variant: 'primary', size: 'sm', label: '+ Modelo 3D', onClick: () => editorActions.addElement('model-3d') });
   modelBtn.title = 'Añade un modelo 3D (.glb/.gltf); súbelo desde el Inspector';
-  toolbar.appendChild(modelBtn);
+  toolbarActions.appendChild(modelBtn);
 
   // Acceso rápido al Lottie local public/heart.json (escala 0.5 para que no sea demasiado grande)
   const heartButton = Button({
@@ -630,7 +650,7 @@ export function EditorView() {
     })
   });
   heartButton.title = 'Añade un Lottie con /heart.json a escala 0.5';
-  toolbar.appendChild(heartButton);
+  toolbarActions.appendChild(heartButton);
 
   const previewBtn = Button({
     variant: 'outline',
@@ -650,10 +670,11 @@ export function EditorView() {
       : 'Editar sin apuntar al target físico (espacio libre)';
   };
   renderPreviewButton(Boolean(store.get('isPreviewMode')));
+  toolbarActions.appendChild(previewBtn);
 
   const targetBtn = Button({ variant: 'outline', size: 'sm', label: 'Target AR', onClick: openTargetModal });
   targetBtn.disabled = true;
-  toolbar.appendChild(targetBtn);
+  toolbarActions.appendChild(targetBtn);
 
   canvasArea.appendChild(toolbar);
 
@@ -712,8 +733,24 @@ export function EditorView() {
   // (siempre visible sobre el canvas sin tapar la escena ni quedar bajo el fold)
   toolbar.appendChild(gizmoPanel);
 
+  // Botón flotante "Centrar cámara": esquina inferior derecha del canvas.
+  // Centra la vista en el objeto seleccionado y ajusta el zoom automáticamente.
+  centerCameraBtn = Button({
+    variant: 'outline',
+    size: 'sm',
+    label: 'Centrar cámara',
+    className: 'editor-center-camera',
+    onClick: () => centerCameraOnSelection()
+  });
+  centerCameraBtn.setAttribute('type', 'button');
+  centerCameraBtn.setAttribute('aria-label', 'Centrar cámara en el objeto seleccionado y ajustar zoom');
+  centerCameraBtn.title = 'Selecciona un objeto en Modo Preview para centrar la cámara';
+  centerCameraBtn.disabled = true;
+  canvasArea.appendChild(centerCameraBtn);
+
   mainContainer.appendChild(canvasArea);
-  mainContainer.appendChild(ElementInspector());
+  inspectorPanel = ElementInspector();
+  mainContainer.appendChild(inspectorPanel);
 
   // ---------------------------------------------------------------------------
   // Selección de elementos en la escena (clic directo + deselección en vacío)
@@ -1285,6 +1322,13 @@ export function EditorView() {
   let activeGizmoEntity = null;
   let activeGizmoHandler = null;
 
+  // En móvil el gizmo 3D crece un 50% para facilitar el arrastre táctil.
+  const getGizmoSize = () => (
+    mobileQuery.matches
+      ? Math.round(GIZMO_SIZE * MOBILE_GIZMO_FACTOR * 100) / 100
+      : GIZMO_SIZE
+  );
+
   const getTransformMode = () => {
     const mode = store.get('transformMode');
     return ['translate', 'rotate', 'scale'].includes(mode) ? mode : 'translate';
@@ -1313,6 +1357,14 @@ export function EditorView() {
 
     deselectBtn.disabled = !hasSelection;
     gizmoHint.style.display = hasSelection ? 'none' : 'inline';
+
+    if (centerCameraBtn) {
+      centerCameraBtn.disabled = !hasSelection;
+      centerCameraBtn.classList.toggle('is-ready', hasSelection);
+      centerCameraBtn.title = hasSelection
+        ? 'Centrar y enfocar la cámara en el objeto seleccionado'
+        : 'Selecciona un objeto en Modo Preview para centrar la cámara';
+    }
   };
 
   const getSelectedEntity = () => {
@@ -1330,6 +1382,268 @@ export function EditorView() {
 
     return Array.from(root.children).find(child => child.id === key) || null;
   };
+
+  // ---------------------------------------------------------------------------
+  // Cámara en Modo Preview: centrar objeto, zoom automático y pinch-to-zoom
+  // ---------------------------------------------------------------------------
+  const getPreviewCameraEl = () => (
+    sceneEl && sceneEl.querySelector('a-camera')
+  );
+
+  const getPreviewCameraFov = () => {
+    const cameraEl = getPreviewCameraEl();
+    if (!cameraEl) return PREVIEW_CAMERA_FOV;
+    const camComp = cameraEl.components && cameraEl.components.camera;
+    const raw = camComp && camComp.camera && camComp.camera.fov;
+    const fov = Number(raw);
+    return Number.isFinite(fov) && fov > 0 ? fov : PREVIEW_CAMERA_FOV;
+  };
+
+  const clampPreviewCameraFov = (value) => {
+    const fov = Number(value);
+    if (!Number.isFinite(fov)) return PREVIEW_CAMERA_FOV;
+    return Math.min(PREVIEW_CAMERA_FOV_MAX, Math.max(PREVIEW_CAMERA_FOV_MIN, fov));
+  };
+
+  const applyPreviewCameraFov = (fov) => {
+    if (!isPreview || !sceneEl) return;
+    const cameraEl = getPreviewCameraEl();
+    if (!cameraEl) return;
+
+    const next = clampPreviewCameraFov(fov);
+    const cameraComp = cameraEl.components && cameraEl.components.camera;
+    if (cameraComp && cameraComp.camera) {
+      cameraComp.camera.fov = next;
+      cameraComp.camera.updateProjectionMatrix();
+    }
+    try {
+      cameraEl.setAttribute('camera', 'fov', next);
+    } catch (error) { /* noop */ }
+  };
+
+  /**
+   * Centra la cámara en el objeto seleccionado y calcula la distancia de
+   * encuadre según su bounding sphere, el FOV y el aspect ratio del canvas.
+   * También sincroniza look-controls para que el siguiente frame no recupere
+   * la orientación anterior.
+   */
+  const centerCameraOnSelection = () => {
+    if (!sceneReady || !isPreview || !sceneEl) return false;
+
+    const THREE = window.THREE;
+    const entity = getSelectedEntity();
+    const cameraEl = getPreviewCameraEl();
+    const camComp = cameraEl && cameraEl.components && cameraEl.components.camera;
+    const camera = sceneEl.camera || (camComp && camComp.camera);
+
+    if (!THREE || !entity || !entity.object3D || !cameraEl || !camera) return false;
+
+    try {
+      sceneEl.object3D.updateMatrixWorld(true);
+
+      const box = new THREE.Box3().setFromObject(entity.object3D);
+      const center = new THREE.Vector3();
+      let radius = 0.5;
+
+      if (!box.isEmpty()) {
+        const sphere = new THREE.Sphere();
+        box.getBoundingSphere(sphere);
+        if (Number.isFinite(sphere.radius) && sphere.radius > 0) {
+          center.copy(sphere.center);
+          radius = sphere.radius;
+        } else {
+          box.getCenter(center);
+          const size = box.getSize(new THREE.Vector3());
+          radius = Math.max(size.x, size.y, size.z) * 0.5;
+        }
+      } else {
+        entity.object3D.getWorldPosition(center);
+      }
+
+      if (!Number.isFinite(radius) || radius <= 0) radius = 0.5;
+      radius = Math.min(12, Math.max(0.15, radius));
+
+      // Zoom automático: FOV estándar y distancia justa para encuadrar el objeto.
+      applyPreviewCameraFov(PREVIEW_CAMERA_FOV);
+      const verticalFov = THREE.MathUtils.degToRad(PREVIEW_CAMERA_FOV);
+      const canvas = sceneEl.canvas;
+      const aspect = (
+        camera.aspect
+        || (canvas && canvas.clientHeight ? canvas.clientWidth / canvas.clientHeight : 1)
+        || 1
+      );
+      const horizontalFov = 2 * Math.atan(Math.tan(verticalFov / 2) * Math.max(aspect, 0.1));
+      const limitingFov = Math.max(0.1, Math.min(verticalFov, horizontalFov));
+      const distance = Math.max(
+        0.55,
+        (radius / Math.max(0.05, Math.sin(limitingFov / 2))) * 1.15
+      );
+
+      const cameraWorld = new THREE.Vector3();
+      cameraEl.object3D.getWorldPosition(cameraWorld);
+
+      // Conserva la dirección de vista actual respecto al objeto (si es válida).
+      const viewDirection = cameraWorld.clone().sub(center);
+      if (!Number.isFinite(viewDirection.lengthSq()) || viewDirection.lengthSq() < 1e-6) {
+        viewDirection.set(0, 0, 1);
+      }
+      viewDirection.normalize();
+
+      const targetWorld = center.clone().addScaledVector(viewDirection, distance);
+      const parent = cameraEl.object3D.parent;
+      const targetLocal = parent
+        ? parent.worldToLocal(targetWorld.clone())
+        : targetWorld.clone();
+
+      const rotationMatrix = new THREE.Matrix4().lookAt(
+        targetWorld,
+        center,
+        new THREE.Vector3(0, 1, 0)
+      );
+      const quaternion = new THREE.Quaternion().setFromRotationMatrix(rotationMatrix);
+      const euler = new THREE.Euler().setFromQuaternion(quaternion, 'YXZ');
+
+      cameraEl.setAttribute(
+        'position',
+        `${targetLocal.x} ${targetLocal.y} ${targetLocal.z}`
+      );
+      cameraEl.object3D.position.copy(targetLocal);
+
+      const radToDeg = THREE.MathUtils.radToDeg;
+      const rotationDeg = {
+        x: radToDeg(euler.x),
+        y: radToDeg(euler.y),
+        z: radToDeg(euler.z || 0)
+      };
+      cameraEl.setAttribute('rotation', `${rotationDeg.x} ${rotationDeg.y} ${rotationDeg.z}`);
+      cameraEl.object3D.rotation.set(euler.x, euler.y, euler.z || 0, 'YXZ');
+
+      const lookComp = cameraEl.components && cameraEl.components['look-controls'];
+      if (lookComp) {
+        if (lookComp.pitchObject) {
+          lookComp.pitchObject.rotation.x = euler.x;
+        }
+        if (lookComp.yawObject) {
+          lookComp.yawObject.rotation.y = euler.y;
+        }
+        if (lookComp.magicWindowDeltaEuler) {
+          lookComp.magicWindowDeltaEuler.set(0, 0, 0);
+        }
+        lookComp.touchStarted = false;
+        if (typeof lookComp.updateOrientation === 'function') {
+          lookComp.updateOrientation();
+        }
+      }
+
+      sceneEl.object3D.updateMatrixWorld(true);
+      return true;
+    } catch (error) {
+      console.warn('[CTI-AR] No se pudo centrar la cámara en el objeto:', error);
+      return false;
+    }
+  };
+
+  // ---------------------------------------------------------------------------
+  // Pinch-to-zoom / gestos táctiles: solo cámara de escena, nunca navegador
+  // ---------------------------------------------------------------------------
+  const getTouchDistance = (touches) => {
+    if (!touches || touches.length < 2) return 0;
+    return Math.hypot(
+      touches[0].clientX - touches[1].clientX,
+      touches[0].clientY - touches[1].clientY
+    );
+  };
+
+  const beginPinch = (touches) => {
+    if (!isPreview || !sceneReady) {
+      pinchState = null;
+      return;
+    }
+    const distance = getTouchDistance(touches);
+    if (!(distance > 0)) {
+      pinchState = null;
+      return;
+    }
+    pinchState = {
+      distance,
+      fov: getPreviewCameraFov()
+    };
+  };
+
+  const updatePinch = (touches) => {
+    if (!pinchState || !isPreview || !sceneReady) return;
+    const distance = getTouchDistance(touches);
+    if (!(distance > 0)) return;
+
+    // Separar los dedos (distance mayor) acerca la cámara: reduce el FOV.
+    const nextFov = pinchState.fov * (pinchState.distance / distance);
+    applyPreviewCameraFov(nextFov);
+  };
+
+  let unbindEditorGestures = null;
+
+  const bindEditorGestures = () => {
+    if (unbindEditorGestures) unbindEditorGestures();
+
+    const onTouchStart = (event) => {
+      if (!event.touches || event.touches.length < 2) return;
+      if (event.cancelable) event.preventDefault();
+      beginPinch(event.touches);
+    };
+
+    const onTouchMove = (event) => {
+      if (!event.touches || event.touches.length < 2) {
+        pinchState = null;
+        return;
+      }
+      if (event.cancelable) event.preventDefault();
+      updatePinch(event.touches);
+    };
+
+    const onTouchEnd = (event) => {
+      const wasPinching = Boolean(pinchState)
+        || Boolean(event.touches && event.touches.length >= 2);
+      if (wasPinching && event.cancelable) event.preventDefault();
+      if (!event.touches || event.touches.length < 2) {
+        pinchState = null;
+      }
+    };
+
+    const onWheel = (event) => {
+      if (!event.ctrlKey) return;
+      if (event.cancelable) event.preventDefault();
+      if (!isPreview || !sceneReady) return;
+      const nextFov = getPreviewCameraFov() + event.deltaY * 0.05;
+      applyPreviewCameraFov(nextFov);
+    };
+
+    const preventSafariGesture = (event) => {
+      if (event.cancelable) event.preventDefault();
+    };
+
+    mainContainer.addEventListener('touchstart', onTouchStart, { passive: false });
+    mainContainer.addEventListener('touchmove', onTouchMove, { passive: false });
+    mainContainer.addEventListener('touchend', onTouchEnd, { passive: false });
+    mainContainer.addEventListener('touchcancel', onTouchEnd, { passive: false });
+    mainContainer.addEventListener('wheel', onWheel, { passive: false });
+    mainContainer.addEventListener('gesturestart', preventSafariGesture, { passive: false });
+    mainContainer.addEventListener('gesturechange', preventSafariGesture, { passive: false });
+    mainContainer.addEventListener('gestureend', preventSafariGesture, { passive: false });
+
+    unbindEditorGestures = () => {
+      mainContainer.removeEventListener('touchstart', onTouchStart);
+      mainContainer.removeEventListener('touchmove', onTouchMove);
+      mainContainer.removeEventListener('touchend', onTouchEnd);
+      mainContainer.removeEventListener('touchcancel', onTouchEnd);
+      mainContainer.removeEventListener('wheel', onWheel);
+      mainContainer.removeEventListener('gesturestart', preventSafariGesture);
+      mainContainer.removeEventListener('gesturechange', preventSafariGesture);
+      mainContainer.removeEventListener('gestureend', preventSafariGesture);
+      unbindEditorGestures = null;
+    };
+  };
+
+  bindEditorGestures();
 
   /**
    * Retira por completo el componente transform-controls de una entidad.
@@ -1422,6 +1736,7 @@ export function EditorView() {
     }
 
     const mode = getTransformMode();
+    const gizmoSize = getGizmoSize();
     const component = entity.components && entity.components['transform-controls'];
     const componentReady = Boolean(component && component.initialized && component.controls);
 
@@ -1446,13 +1761,16 @@ export function EditorView() {
         return;
       }
 
-      entity.setAttribute('transform-controls', `mode: ${mode}; space: world; size: ${GIZMO_SIZE}`);
+      entity.setAttribute('transform-controls', `mode: ${mode}; space: world; size: ${gizmoSize}`);
       renderGizmoPanel();
       return;
     }
 
     if (component.data && component.data.mode !== mode) {
       entity.setAttribute('transform-controls', 'mode', mode);
+    }
+    if (component.data && Math.abs(Number(component.data.size) - gizmoSize) > 1e-6) {
+      entity.setAttribute('transform-controls', 'size', gizmoSize);
     }
 
     renderGizmoPanel();
@@ -1538,6 +1856,109 @@ export function EditorView() {
     applyTargetReferenceOpacity();
   }));
 
+  // ---------------------------------------------------------------------------
+  // Modo "Solo Lista" en móvil: oculta la vista previa 3D cuando el teclado
+  // virtual está abierto o el usuario está editando propiedades del Inspector.
+  // ---------------------------------------------------------------------------
+  const returnToSceneBtn = Button({
+    variant: 'outline',
+    size: 'sm',
+    label: 'Volver a la vista 3D',
+    className: 'inspector-mobile-return',
+    onClick: () => exitListOnlyMode()
+  });
+  returnToSceneBtn.setAttribute('type', 'button');
+  returnToSceneBtn.setAttribute('aria-label', 'Volver a la vista previa 3D del Editor');
+  inspectorPanel.insertBefore(returnToSceneBtn, inspectorPanel.firstChild);
+
+  let ignoreKeyboardCheckUntil = 0;
+
+  const isEditablePropertyTarget = (target) => {
+    if (!(target instanceof Element)) return false;
+    if (!target.closest('.inspector-panel')) return false;
+    if (!target.matches('input, select, textarea')) return false;
+    return !target.matches(
+      'input[type="checkbox"], input[type="radio"], input[type="button"], input[type="file"]'
+    );
+  };
+
+  const isVirtualKeyboardOpen = () => {
+    if (!mobileQuery.matches) return false;
+    if (Date.now() < ignoreKeyboardCheckUntil) return false;
+    const viewport = window.visualViewport;
+    if (!viewport) return false;
+
+    const layoutHeight = Math.max(
+      window.innerHeight || 0,
+      document.documentElement.clientHeight || 0
+    );
+    if (!(layoutHeight > 0) || !(viewport.height > 0)) return false;
+
+    const heightDifference = layoutHeight - viewport.height;
+    if (heightDifference > KEYBOARD_OPEN_THRESHOLD_PX) return true;
+
+    // Algunos navegadores redimensionan el layout viewport junto al teclado.
+    return isEditablePropertyTarget(document.activeElement)
+      && (viewport.height / layoutHeight) < 0.72;
+  };
+
+  function refreshListOnlyMode() {
+    editingProperty = isEditablePropertyTarget(document.activeElement);
+    keyboardIsOpen = isVirtualKeyboardOpen();
+    const shouldUseListOnly = Boolean(
+      mobileQuery.matches && (editingProperty || keyboardIsOpen)
+    );
+
+    listOnlyMode = shouldUseListOnly;
+    mainContainer.classList.toggle('is-list-only', listOnlyMode);
+    mainContainer.dataset.editorMode = listOnlyMode ? 'list-only' : 'scene';
+
+    if (listOnlyMode) {
+      pinchState = null;
+    }
+  }
+
+  function exitListOnlyMode() {
+    const active = document.activeElement;
+    if (active && typeof active.blur === 'function') active.blur();
+    ignoreKeyboardCheckUntil = Date.now() + 350;
+    editingProperty = false;
+    keyboardIsOpen = false;
+    listOnlyMode = false;
+    mainContainer.classList.remove('is-list-only');
+    mainContainer.dataset.editorMode = 'scene';
+  }
+
+  const onInspectorFocusIn = () => refreshListOnlyMode();
+  const onInspectorFocusOut = () => {
+    window.setTimeout(() => {
+      if (!disposed) refreshListOnlyMode();
+    }, 0);
+  };
+  const onViewportChange = () => {
+    if (!disposed) refreshListOnlyMode();
+  };
+  const onMobileQueryChange = () => {
+    if (disposed) return;
+    refreshListOnlyMode();
+    syncGizmo();
+  };
+
+  inspectorPanel.addEventListener('focusin', onInspectorFocusIn);
+  inspectorPanel.addEventListener('focusout', onInspectorFocusOut);
+  window.addEventListener('resize', onViewportChange);
+  window.addEventListener('orientationchange', onViewportChange);
+  if (window.visualViewport) {
+    window.visualViewport.addEventListener('resize', onViewportChange);
+    window.visualViewport.addEventListener('scroll', onViewportChange);
+  }
+  if (typeof mobileQuery.addEventListener === 'function') {
+    mobileQuery.addEventListener('change', onMobileQueryChange);
+  } else if (typeof mobileQuery.addListener === 'function') {
+    mobileQuery.addListener(onMobileQueryChange);
+  }
+
+  refreshListOnlyMode();
   renderGizmoPanel();
 
   /**
@@ -1551,6 +1972,22 @@ export function EditorView() {
 
     window.removeEventListener('hashchange', releaseEditor);
     window.removeEventListener('pagehide', releaseEditor);
+    window.removeEventListener('resize', onViewportChange);
+    window.removeEventListener('orientationchange', onViewportChange);
+    if (window.visualViewport) {
+      window.visualViewport.removeEventListener('resize', onViewportChange);
+      window.visualViewport.removeEventListener('scroll', onViewportChange);
+    }
+    if (typeof mobileQuery.removeEventListener === 'function') {
+      mobileQuery.removeEventListener('change', onMobileQueryChange);
+    } else if (typeof mobileQuery.removeListener === 'function') {
+      mobileQuery.removeListener(onMobileQueryChange);
+    }
+    if (inspectorPanel) {
+      inspectorPanel.removeEventListener('focusin', onInspectorFocusIn);
+      inspectorPanel.removeEventListener('focusout', onInspectorFocusOut);
+    }
+    if (unbindEditorGestures) unbindEditorGestures();
 
     unsubscribes.forEach((unsubscribe) => {
       try { unsubscribe(); } catch (error) { /* noop */ }
@@ -1579,9 +2016,11 @@ export function EditorView() {
 
   boot();
 
-  return View({
+  const view = View({
     title: 'Editor Visual AR',
     description: 'Soporta Cubos, Texto, Imágenes, Videos, Lottie, Modelos 3D y animaciones',
     content: mainContainer
   });
+  view.classList.add('view--editor');
+  return view;
 }

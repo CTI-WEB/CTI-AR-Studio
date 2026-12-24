@@ -15,7 +15,7 @@ export function ProjectsView() {
     classNames: ['projects-page__summary'],
     attributes: { 'aria-live': 'polite' }
   });
-  const grid = createElement('div', { classNames: ['grid', 'grid--cards'] });
+  const grid = createElement('div', { classNames: ['grid', 'grid--cards', 'grid--projects'] });
   const pagination = createElement('nav', {
     classNames: ['projects-pagination'],
     attributes: { 'aria-label': 'Paginación de proyectos' }

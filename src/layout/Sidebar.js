@@ -3,7 +3,13 @@ import { Icon } from '@components/Icon';
 import { store } from '@core/Store';
 import { routes } from '@app/routes';
 export function Sidebar() {
-  const sidebar = createElement('aside', { classNames: ['app-shell__sidebar'] });
+  const sidebar = createElement('aside', {
+    classNames: ['app-shell__sidebar'],
+    attributes: {
+      id: 'app-sidebar',
+      'aria-label': 'Navegación principal'
+    }
+  });
   const header = createElement('div', { classNames: ['sidebar__header'] });
   header.appendChild(createElement('div', { classNames: ['sidebar__logo'], content: 'AR' }));
   header.appendChild(createElement('span', { classNames: ['sidebar__title'], content: 'CTI AR Studio' }));

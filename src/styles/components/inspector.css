@@ -62,6 +62,16 @@
 }
 
 /* El panel de gizmo vive dentro de la toolbar: se integra sin doble cristal */
+.editor-toolbar__actions {
+  display: flex;
+  flex: 1 1 100%;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+  width: 100%;
+  min-width: 0;
+}
+
 .editor-toolbar .gizmo-panel {
   flex-basis: 100%;
   max-width: 100%;
@@ -73,6 +83,47 @@
   box-shadow: none;
   -webkit-backdrop-filter: none;
   backdrop-filter: none;
+}
+
+/* Botón flotante "Centrar cámara" en la esquina inferior derecha del canvas */
+.editor-center-camera.btn {
+  position: absolute;
+  right: 1rem;
+  bottom: 1rem;
+  z-index: 12;
+  min-height: 40px;
+  padding: var(--space-2) var(--space-4);
+  background: var(--canvas-glass-bg);
+  -webkit-backdrop-filter: blur(12px) saturate(140%);
+  backdrop-filter: blur(12px) saturate(140%);
+  border: 1px solid var(--canvas-glass-border);
+  border-radius: var(--radius-full);
+  box-shadow: var(--canvas-glass-shadow);
+  color: var(--canvas-text);
+  font-size: var(--font-size-xs);
+  touch-action: manipulation;
+}
+
+.editor-center-camera.btn:hover:not(:disabled),
+.editor-center-camera.btn.is-ready {
+  border-color: var(--color-primary);
+  color: #ffffff;
+}
+
+.editor-center-camera.btn.is-ready {
+  background: linear-gradient(135deg, var(--color-primary), var(--color-secondary));
+  border-color: transparent;
+  color: var(--color-on-primary);
+  box-shadow: 0 10px 26px -12px var(--accent-border), var(--canvas-glass-shadow);
+}
+
+.editor-center-camera.btn:disabled {
+  opacity: 0.48;
+  cursor: not-allowed;
+}
+
+.inspector-mobile-return {
+  display: none;
 }
 
 /* Inspector de propiedades del Editor */
@@ -628,4 +679,313 @@
 
 .video-mask-reset {
   margin: var(--space-2) 0 var(--space-1);
+}
+
+/* ============================================
+   Editor AR · UX móvil (< 768px)
+   - Canvas arriba + panel de configuración abajo
+   - Controles numéricos prioritarios (Posición/Rotación)
+   - Modo "Solo Lista": oculta el canvas al editar o con teclado abierto
+   ============================================ */
+@media (max-width: 768px) {
+  .view--editor {
+    gap: var(--space-2);
+  }
+
+  .view--editor .view__header {
+    gap: var(--space-2);
+  }
+
+  .view--editor .view__description {
+    display: none;
+  }
+
+  .view--editor .view__content {
+    margin-top: 0;
+  }
+
+  .view--editor .editor-layout {
+    flex-direction: column;
+    width: 100%;
+    height: auto;
+    min-width: 0;
+    min-height: 0;
+    overflow: visible;
+    border-radius: var(--radius-xl);
+    touch-action: pan-y;
+  }
+
+  .view--editor .editor-canvas {
+    position: relative;
+    flex: 0 0 auto;
+    width: 100%;
+    height: clamp(280px, 46dvh, 380px);
+    min-height: 280px;
+    overflow: hidden;
+    border-radius: var(--radius-xl) var(--radius-xl) 0 0;
+    overscroll-behavior: contain;
+    touch-action: none;
+  }
+
+  .view--editor .editor-canvas canvas,
+  .view--editor .editor-canvas .a-canvas,
+  .view--editor #ar-scene-container,
+  .view--editor #ar-scene-container canvas {
+    touch-action: none !important;
+  }
+
+  /* Toolbar compacta: acciones en fila desplazable + gizmo táctil debajo */
+  .view--editor .editor-toolbar {
+    top: 0.5rem;
+    right: 0.5rem;
+    left: 0.5rem;
+    flex-direction: column;
+    flex-wrap: nowrap;
+    align-items: stretch;
+    gap: 0.4rem;
+    max-width: none;
+    padding: 0.45rem;
+    overflow: hidden;
+    border-radius: var(--radius-xl);
+  }
+
+  .view--editor .editor-toolbar__actions {
+    flex: 0 0 auto;
+    flex-wrap: nowrap;
+    gap: 0.4rem;
+    width: 100%;
+    padding-bottom: 2px;
+    overflow-x: auto;
+    overflow-y: hidden;
+    overscroll-behavior-x: contain;
+    -webkit-overflow-scrolling: touch;
+    scrollbar-width: none;
+    touch-action: pan-x;
+  }
+
+  .view--editor .editor-toolbar__actions::-webkit-scrollbar {
+    display: none;
+  }
+
+  .view--editor .editor-toolbar__actions .btn {
+    flex: 0 0 auto;
+    min-height: 44px;
+    padding: 0.5rem 0.75rem;
+    font-size: var(--font-size-xs);
+    touch-action: manipulation;
+  }
+
+  .view--editor .editor-toolbar .gizmo-panel {
+    flex: 0 0 auto;
+    flex-basis: auto;
+    gap: 0.4rem;
+    width: 100%;
+    padding: 0.45rem 0 0;
+  }
+
+  .view--editor .editor-center-camera.btn {
+    right: 0.75rem;
+    bottom: 0.75rem;
+    min-height: 44px;
+    padding: 0.55rem 0.9rem;
+    font-size: var(--font-size-sm);
+  }
+
+  .view--editor .preview-badge {
+    right: auto;
+    bottom: 0.8rem;
+    left: 0.75rem;
+    max-width: calc(100% - 10.5rem);
+    padding: 0.35rem 0.6rem;
+    border-radius: var(--radius-lg);
+    font-size: 0.6875rem;
+    line-height: 1.25;
+    white-space: normal;
+  }
+
+  /* Panel de propiedades a ancho completo */
+  .view--editor .inspector-panel {
+    flex: 1 1 auto;
+    width: 100%;
+    min-width: 0;
+    padding: var(--space-4);
+    overflow-x: hidden;
+    overflow-y: visible;
+    border-top: 1px solid var(--glass-border);
+    border-left: 0;
+    border-radius: 0 0 var(--radius-xl) var(--radius-xl);
+    touch-action: pan-y;
+    scroll-margin-top: calc(var(--header-height) + 0.75rem);
+  }
+
+  .view--editor .inspector-panel > h3 {
+    order: 0;
+    margin-bottom: var(--space-2);
+    font-size: var(--font-size-lg);
+  }
+
+  /*
+   * Reordena el inspector en móvil sin duplicar DOM:
+   * Posición → Rotación → Escala → Lista de Elementos → resto de secciones.
+   * #inspector-content pasa a display:contents para ordenar sus secciones.
+   */
+  .view--editor .inspector-panel > #inspector-content {
+    display: contents;
+  }
+
+  .view--editor .inspector-panel > .inspector-mobile-return {
+    order: -1;
+    align-items: center;
+    justify-content: center;
+    width: 100%;
+    min-height: 44px;
+    margin-bottom: var(--space-3);
+    font-size: var(--font-size-sm);
+  }
+
+  .view--editor .inspector-panel > #inspector-content > .inspector-section--transform {
+    order: 1;
+  }
+
+  .view--editor .inspector-panel > .inspector-list {
+    position: static;
+    order: 2;
+    max-height: 220px;
+    margin: var(--space-4) 0 0;
+  }
+
+  .view--editor .inspector-panel > #inspector-content > :not(.inspector-section--transform) {
+    order: 3;
+  }
+
+  .view--editor .inspector-panel > .inspector-preview-toggle,
+  .view--editor .inspector-panel > .inspector-hint,
+  .view--editor .inspector-panel > .inspector-reference-toggle,
+  .view--editor .inspector-panel > .inspector-reference-opacity,
+  .view--editor .inspector-panel > #inspector-general {
+    order: 4;
+  }
+
+  /* Posición y Rotación: primeras secciones visibles, con inputs grandes */
+  .view--editor .inspector-section {
+    scroll-margin-top: calc(var(--header-height) + 0.75rem);
+  }
+
+  .view--editor .inspector-panel .inspector-section--transform {
+    padding-top: var(--space-3);
+    border-top: 1px solid var(--glass-border);
+  }
+
+  .view--editor .inspector-panel .inspector-section--position {
+    margin-top: 0;
+    padding-top: 0;
+    border-top: 0;
+  }
+
+  .view--editor .inspector-panel .inspector-section--rotation,
+  .view--editor .inspector-panel .inspector-section--scale {
+    margin-top: var(--space-3);
+  }
+
+  .view--editor .inspector-panel .inspector-section--transform .inspector-section__title {
+    margin-bottom: var(--space-2);
+    color: var(--color-primary-text);
+    font-size: var(--font-size-sm);
+    letter-spacing: 0.03em;
+  }
+
+  .view--editor .inspector-panel .inspector-section--transform .inspector-row {
+    gap: var(--space-2);
+  }
+
+  .view--editor .inspector-panel .inspector-section--transform .inspector-field {
+    gap: 2px;
+    margin-bottom: 0;
+  }
+
+  .view--editor .inspector-panel .inspector-section--transform .inspector-field label {
+    color: var(--text-secondary);
+    font-size: var(--font-size-sm);
+    font-weight: var(--font-weight-semibold);
+    text-align: center;
+  }
+
+  .view--editor .inspector-panel .inspector-section--transform input[type="number"] {
+    min-height: 50px;
+    padding: var(--space-2) var(--space-1);
+    font-size: clamp(1.0625rem, 4.9vw, 1.25rem);
+    font-weight: var(--font-weight-semibold);
+    line-height: 1.2;
+    text-align: center;
+    font-variant-numeric: tabular-nums;
+  }
+
+  /* Controles táctiles y texto >= 16px (evita zoom automático de iOS) */
+  .view--editor .inspector-panel .inspector-field input,
+  .view--editor .inspector-panel .inspector-field select {
+    min-height: 46px;
+    padding: var(--space-2) var(--space-3);
+    font-size: 1rem;
+    scroll-margin-top: calc(var(--header-height) + 0.75rem);
+  }
+
+  .view--editor .inspector-panel .inspector-field label {
+    font-size: var(--font-size-sm);
+  }
+
+  .view--editor .inspector-panel .inspector-field input[type="color"] {
+    height: 48px;
+    min-height: 48px;
+  }
+
+  .view--editor .inspector-panel .inspector-field input[type="range"] {
+    min-height: 36px;
+    padding: 0;
+  }
+
+  .view--editor .inspector-panel .inspector-checkbox {
+    min-height: 44px;
+    padding: var(--space-2) var(--space-3);
+    font-size: var(--font-size-sm);
+  }
+
+  .view--editor .inspector-panel .inspector-checkbox input {
+    width: 20px;
+    height: 20px;
+  }
+
+  .view--editor .inspector-panel .inspector-item {
+    min-height: 44px;
+  }
+
+  .view--editor .inspector-panel .inspector-item__delete {
+    width: 44px;
+    min-height: 44px;
+  }
+
+  .view--editor .inspector-panel .inspector-button,
+  .view--editor .inspector-panel .inspector-delete {
+    min-height: 44px;
+    font-size: var(--font-size-sm);
+  }
+
+  .view--editor .inspector-panel .video-mask-option {
+    min-height: 60px;
+    font-size: var(--font-size-xs);
+  }
+
+  /* Modo "Solo Lista": el panel de configuración ocupa todo el alto útil */
+  .view--editor .editor-layout.is-list-only .editor-canvas {
+    display: none !important;
+  }
+
+  .view--editor .editor-layout.is-list-only .inspector-panel {
+    min-height: 60dvh;
+    border-top: 0;
+    border-radius: var(--radius-xl);
+  }
+
+  .view--editor .editor-layout.is-list-only .inspector-mobile-return {
+    display: inline-flex;
+  }
 }

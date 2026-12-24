@@ -2,10 +2,24 @@ import { createElement } from '@utils/dom';
 import { Icon } from '@components/Icon';
 import { store } from '@core/Store';
 
-export function Header() {
+export function Header({ onToggleSidebar = null } = {}) {
   const header = createElement('header', { classNames: ['app-shell__header'] });
   
   const left = createElement('div', { classNames: ['header__left'] });
+  const menuToggle = createElement('button', {
+    classNames: ['header__hamburger'],
+    attributes: {
+      type: 'button',
+      'aria-label': 'Abrir menú de navegación',
+      'aria-controls': 'app-sidebar',
+      'aria-expanded': 'false'
+    },
+    content: '☰'
+  });
+  if (typeof onToggleSidebar === 'function') {
+    menuToggle.addEventListener('click', onToggleSidebar);
+  }
+  left.appendChild(menuToggle);
   left.appendChild(createElement('h1', { classNames: ['header__title'], content: 'CTI AR Studio' }));
   header.appendChild(left);
 

@@ -83,3 +83,37 @@
   font-size: var(--font-size-xs);
   line-height: 1.35;
 }
+
+/* ============================================
+   Gizmo táctil en móvil (< 768px)
+   Mover / Rotar / Escalar: botones un 50% más grandes (48px de alto)
+   ============================================ */
+@media (max-width: 768px) {
+  .editor-toolbar .gizmo-panel {
+    gap: 0.4rem;
+  }
+
+  .editor-toolbar .gizmo-panel__title {
+    display: none;
+  }
+
+  .editor-toolbar .gizmo-panel__btn.btn {
+    flex: 1 1 calc(33.333% - 0.3rem);
+    min-height: 48px;
+    padding: 0.6rem 0.7rem;
+    font-size: var(--font-size-sm);
+    touch-action: manipulation;
+  }
+
+  .editor-toolbar .gizmo-panel .gizmo-panel__deselect.btn {
+    flex: 1 1 100%;
+    min-height: 42px;
+    padding: 0.45rem 0.7rem;
+    font-size: var(--font-size-xs);
+  }
+
+  .editor-toolbar .gizmo-panel__hint {
+    font-size: var(--font-size-xs);
+    line-height: 1.35;
+  }
+}

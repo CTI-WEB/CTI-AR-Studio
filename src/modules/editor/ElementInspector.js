@@ -512,6 +512,9 @@ export function ElementInspector() {
       const input = createElement('input', {
         attributes: {
           type: 'number',
+          inputmode: 'decimal',
+          enterkeyhint: 'done',
+          autocomplete: 'off',
           step: options.step ?? '0.1',
           value: Number.isFinite(Number(value)) ? Number(value) : 0
         }
@@ -534,7 +537,8 @@ export function ElementInspector() {
 
     const addVec3Section = (title, field) => {
       const section = createSection(title);
-      const row = createElement('div', { classNames: ['inspector-row'] });
+      section.classList.add('inspector-section--transform', `inspector-section--${field}`);
+      const row = createElement('div', { classNames: ['inspector-row', 'inspector-row--vec3'] });
 
       ['x', 'y', 'z'].forEach(axis => {
         const current = getElement();
