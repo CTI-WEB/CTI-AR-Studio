@@ -77,7 +77,14 @@ export function EditorView() {
   let editingProperty = false;
   let keyboardIsOpen = false;
   let listOnlyMode = false;
+  let manualListMode = false;
+  let addMenuOpen = false;
   let pinchState = null;
+  // Estado de los controles de cámara antes del bloqueo inteligente
+  // (look-controls + wasd-controls). Se conserva para restaurarlos al soltar.
+  let lockedCameraControls = null;
+  let viewportRefreshRaf = 0;
+  let viewportRefreshTimer = 0;
 
   // Plano 2D de referencia del target (solo guía visual en Modo Preview)
   let targetRefRoot = null;
@@ -438,6 +445,16 @@ export function EditorView() {
       sceneEl.__ctiPreviewMode = isPreview;
     }
 
+    // Al salir de Preview el bloqueo inteligente deja de tener sentido:
+    // la cámara AR debe quedar completamente desactivada.
+    if (!isPreview) {
+      lockedCameraControls = null;
+      if (sceneEl) {
+        sceneEl.__ctiCameraLocked = false;
+        sceneEl.__ctiCameraLockReason = null;
+      }
+    }
+
     if (isPreview) {
       pinPreviewAnchor();
     } else if (targetRoot.object3D) {
@@ -454,15 +471,28 @@ export function EditorView() {
 
     const camera = sceneEl && sceneEl.querySelector('a-camera');
     if (camera) {
+      const cameraLocked = Boolean(isPreview && lockedCameraControls);
       if (isPreview) {
-        camera.setAttribute('look-controls', 'enabled: true');
+        // look-controls y wasd-controls: ambos mueven la cámara. Se desactivan
+        // durante el bloqueo inteligente para que el fondo quede estático.
+        camera.setAttribute('look-controls', {
+          enabled: !cameraLocked,
+          mouseEnabled: !cameraLocked,
+          touchEnabled: !cameraLocked
+        });
+        camera.setAttribute('wasd-controls', { enabled: !cameraLocked });
         camera.setAttribute('position', PREVIEW_CAMERA_POSITION);
         camera.setAttribute('rotation', '0 0 0');
         // MindAR deja un near/far derivado de la cámara real que recorta los
         // objetos a 2 unidades. En Preview usamos un plano de corte propio.
         camera.setAttribute('camera', { near: 0.01, far: 1000, fov: 60 });
       } else {
-        camera.setAttribute('look-controls', 'enabled: false');
+        camera.setAttribute('look-controls', {
+          enabled: false,
+          mouseEnabled: false,
+          touchEnabled: false
+        });
+        camera.setAttribute('wasd-controls', { enabled: false });
         camera.setAttribute('position', '0 0 0');
         camera.setAttribute('rotation', '0 0 0');
 
@@ -486,6 +516,88 @@ export function EditorView() {
   };
 
   // ---------------------------------------------------------------------------
+  // Renderizado del canvas tras cerrar menús flotantes / modales
+  // ---------------------------------------------------------------------------
+  /**
+   * Fuerza a A-Frame a recalcular el tamaño del canvas y a renderizar la
+   * escena. Sin esto, al cerrar un menú flotante (Añadir, Lista/Propiedades,
+   * Target AR…) el canvas puede quedar con dimensiones obsoletas o congelado
+   * hasta el siguiente gesto sobre la escena.
+   */
+  const renderSceneViewportNow = () => {
+    if (disposed || !sceneEl) return;
+
+    try {
+      if (typeof sceneEl.resize === 'function') sceneEl.resize();
+
+      const renderer = sceneEl.renderer;
+      const canvas = sceneEl.canvas || (renderer && renderer.domElement);
+      if (!renderer || !canvas) return;
+
+      const host = canvas.parentElement;
+      const width = Math.round(
+        (host && (host.clientWidth || host.offsetWidth))
+        || canvas.clientWidth
+        || 0
+      );
+      const height = Math.round(
+        (host && (host.clientHeight || host.offsetHeight))
+        || canvas.clientHeight
+        || 0
+      );
+
+      if (width > 0 && height > 0) {
+        const pixelRatio = typeof renderer.getPixelRatio === 'function'
+          ? renderer.getPixelRatio()
+          : (window.devicePixelRatio || 1);
+        const expectedWidth = Math.round(width * pixelRatio);
+        const expectedHeight = Math.round(height * pixelRatio);
+
+        if (canvas.width !== expectedWidth || canvas.height !== expectedHeight) {
+          renderer.setSize(width, height, false);
+        }
+
+        const camera = sceneEl.camera;
+        if (camera) {
+          camera.aspect = width / height;
+          camera.updateProjectionMatrix();
+        }
+      }
+
+      const camera = sceneEl.camera;
+      const sceneObject = sceneEl.object3D;
+      if (camera && sceneObject) {
+        renderer.render(sceneObject, camera);
+      }
+    } catch (error) {
+      // La escena puede estar inicializándose o cerrándose: no bloquear la UI.
+    }
+  };
+
+  const refreshSceneViewport = () => {
+    if (disposed || !sceneEl) return;
+
+    // Render inmediato + dos frames siguientes (por si el cierre del menú
+    // cambia estilos/layout en el mismo tick) + un respaldo temporizado.
+    renderSceneViewportNow();
+    if (viewportRefreshRaf) {
+      window.cancelAnimationFrame(viewportRefreshRaf);
+      viewportRefreshRaf = 0;
+    }
+    viewportRefreshRaf = window.requestAnimationFrame(() => {
+      viewportRefreshRaf = window.requestAnimationFrame(() => {
+        viewportRefreshRaf = 0;
+        renderSceneViewportNow();
+      });
+    });
+    if (viewportRefreshTimer) window.clearTimeout(viewportRefreshTimer);
+    viewportRefreshTimer = window.setTimeout(() => {
+      viewportRefreshTimer = 0;
+      renderSceneViewportNow();
+    }, 140);
+  };
+
+  // ---------------------------------------------------------------------------
   // Modal de Target AR (.mind)
   // ---------------------------------------------------------------------------
   const openTargetModal = () => {
@@ -495,6 +607,8 @@ export function EditorView() {
 
     const closeModal = () => {
       if (modal && modal.parentNode) modal.parentNode.removeChild(modal);
+      modal = null;
+      refreshSceneViewport();
     };
 
     const wrapper = createElement('div', { classNames: ['target-modal'] });
@@ -628,12 +742,12 @@ export function EditorView() {
   });
   toolbar.appendChild(toolbarActions);
 
-  toolbarActions.appendChild(Button({ variant: 'primary', size: 'sm', label: '+ Cubo', onClick: () => editorActions.addElement('box') }));
-  toolbarActions.appendChild(Button({ variant: 'primary', size: 'sm', label: '+ Texto', onClick: () => editorActions.addElement('text') }));
-  toolbarActions.appendChild(Button({ variant: 'primary', size: 'sm', label: '+ Imagen', onClick: () => editorActions.addElement('image') }));
-  toolbarActions.appendChild(Button({ variant: 'primary', size: 'sm', label: '+ Video', onClick: () => editorActions.addElement('video') }));
-  toolbarActions.appendChild(Button({ variant: 'primary', size: 'sm', label: '+ Lottie', onClick: () => editorActions.addElement('lottie') }));
-  const modelBtn = Button({ variant: 'primary', size: 'sm', label: '+ Modelo 3D', onClick: () => editorActions.addElement('model-3d') });
+  toolbarActions.appendChild(Button({ variant: 'primary', size: 'sm', label: '+ Cubo', className: 'editor-add-action', onClick: () => editorActions.addElement('box') }));
+  toolbarActions.appendChild(Button({ variant: 'primary', size: 'sm', label: '+ Texto', className: 'editor-add-action', onClick: () => editorActions.addElement('text') }));
+  toolbarActions.appendChild(Button({ variant: 'primary', size: 'sm', label: '+ Imagen', className: 'editor-add-action', onClick: () => editorActions.addElement('image') }));
+  toolbarActions.appendChild(Button({ variant: 'primary', size: 'sm', label: '+ Video', className: 'editor-add-action', onClick: () => editorActions.addElement('video') }));
+  toolbarActions.appendChild(Button({ variant: 'primary', size: 'sm', label: '+ Lottie', className: 'editor-add-action', onClick: () => editorActions.addElement('lottie') }));
+  const modelBtn = Button({ variant: 'primary', size: 'sm', label: '+ Modelo 3D', className: 'editor-add-action', onClick: () => editorActions.addElement('model-3d') });
   modelBtn.title = 'Añade un modelo 3D (.glb/.gltf); súbelo desde el Inspector';
   toolbarActions.appendChild(modelBtn);
 
@@ -642,6 +756,7 @@ export function EditorView() {
     variant: 'primary',
     size: 'sm',
     label: 'Añadir Corazón',
+    className: 'editor-add-action',
     onClick: () => editorActions.addElement('lottie', {
       src: '/heart.json',
       width: 1,
@@ -747,6 +862,142 @@ export function EditorView() {
   centerCameraBtn.title = 'Selecciona un objeto en Modo Preview para centrar la cámara';
   centerCameraBtn.disabled = true;
   canvasArea.appendChild(centerCameraBtn);
+
+  // ---------------------------------------------------------------------------
+  // FABs móviles circulares (Glass/Neumorphism)
+  //  - Inferior derecha: Mover / Rotar / Escalar (sincronizados con el gizmo)
+  //  - Superior derecha: "+" que abre el menú flotante de añadir elementos
+  //  - Inferior izquierda: Lista / Propiedades (Solo Lista en móvil)
+  // ---------------------------------------------------------------------------
+  const fabGizmoGroup = createElement('div', {
+    classNames: ['editor-fab-group', 'editor-fab-group--gizmo'],
+    attributes: { role: 'group', 'aria-label': 'Herramientas de transformación' }
+  });
+  fabGizmoGroup.hidden = !isPreview;
+
+  const fabModeButtons = new Map();
+  GIZMO_MODE_BUTTONS.forEach(({ mode, label, title }) => {
+    const fabModeBtn = Button({
+      variant: 'outline',
+      size: 'sm',
+      label,
+      className: 'editor-fab editor-fab--mode',
+      onClick: () => editorActions.setTransformMode(mode)
+    });
+    fabModeBtn.setAttribute('type', 'button');
+    fabModeBtn.title = title;
+    fabModeBtn.dataset.mode = mode;
+    fabModeBtn.setAttribute('aria-label', `${label} objeto`);
+    fabModeBtn.setAttribute('aria-pressed', 'false');
+    fabModeButtons.set(mode, fabModeBtn);
+    fabGizmoGroup.appendChild(fabModeBtn);
+  });
+  canvasArea.appendChild(fabGizmoGroup);
+
+  const fabAddBtn = Button({
+    variant: 'outline',
+    size: 'sm',
+    label: '+',
+    className: 'editor-fab editor-fab--add',
+    onClick: () => setAddMenuOpen(!addMenuOpen)
+  });
+  fabAddBtn.setAttribute('type', 'button');
+  fabAddBtn.setAttribute('aria-label', 'Añadir elemento');
+  fabAddBtn.setAttribute('aria-haspopup', 'menu');
+  fabAddBtn.setAttribute('aria-expanded', 'false');
+  fabAddBtn.setAttribute('aria-controls', 'editor-add-menu');
+  fabAddBtn.title = 'Añadir elemento';
+  canvasArea.appendChild(fabAddBtn);
+
+  const addMenuBackdrop = createElement('div', {
+    classNames: ['editor-fab-backdrop'],
+    attributes: { 'aria-hidden': 'true' }
+  });
+  addMenuBackdrop.hidden = true;
+  addMenuBackdrop.addEventListener('pointerdown', (event) => {
+    event.preventDefault();
+    setAddMenuOpen(false);
+  });
+  canvasArea.appendChild(addMenuBackdrop);
+
+  const addMenu = createElement('div', {
+    classNames: ['editor-add-menu'],
+    attributes: { id: 'editor-add-menu', role: 'menu', 'aria-label': 'Añadir elemento' }
+  });
+  addMenu.hidden = true;
+  addMenu.appendChild(createElement('span', {
+    classNames: ['editor-add-menu__title'],
+    content: 'Añadir elemento'
+  }));
+
+  const ADD_MENU_ITEMS = [
+    { label: 'Cubo', type: 'box' },
+    { label: 'Texto', type: 'text' },
+    { label: 'Imagen', type: 'image' },
+    { label: 'Video', type: 'video' },
+    { label: 'Lottie', type: 'lottie' },
+    { label: 'Modelo 3D', type: 'model-3d' },
+    {
+      label: 'Corazón',
+      type: 'lottie',
+      properties: { src: '/heart.json', width: 1, height: 1, scale: { x: 0.5, y: 0.5, z: 0.5 } }
+    }
+  ];
+  ADD_MENU_ITEMS.forEach(({ label, type, properties }) => {
+    const item = Button({
+      variant: 'outline',
+      size: 'sm',
+      label: `+ ${label}`,
+      className: 'editor-add-menu__item'
+    });
+    item.setAttribute('type', 'button');
+    item.setAttribute('role', 'menuitem');
+    item.dataset.type = type;
+    item.addEventListener('click', () => {
+      editorActions.addElement(type, properties || {});
+      setAddMenuOpen(false);
+    });
+    addMenu.appendChild(item);
+  });
+  canvasArea.appendChild(addMenu);
+
+  const fabListBtn = Button({
+    variant: 'outline',
+    size: 'sm',
+    label: 'Lista',
+    className: 'editor-fab editor-fab--list',
+    onClick: () => toggleListPanel()
+  });
+  fabListBtn.setAttribute('type', 'button');
+  fabListBtn.setAttribute('aria-label', 'Lista de elementos y propiedades');
+  fabListBtn.setAttribute('aria-pressed', 'false');
+  fabListBtn.title = 'Mostrar Lista y Propiedades';
+  canvasArea.appendChild(fabListBtn);
+
+  function setAddMenuOpen(open) {
+    const next = Boolean(open);
+    if (addMenuOpen === next) return;
+    addMenuOpen = next;
+    addMenu.hidden = !next;
+    addMenuBackdrop.hidden = !next;
+    fabAddBtn.classList.toggle('is-open', next);
+    fabAddBtn.setAttribute('aria-expanded', next ? 'true' : 'false');
+    fabAddBtn.setAttribute('aria-label', next ? 'Cerrar menú de añadir elemento' : 'Añadir elemento');
+    mainContainer.classList.toggle('has-add-menu', next);
+
+    if (!next && addMenu.contains(document.activeElement)) {
+      try { fabAddBtn.focus({ preventScroll: true }); } catch (error) { /* noop */ }
+    }
+    if (next) {
+      const firstItem = addMenu.querySelector('button');
+      if (firstItem) {
+        try { firstItem.focus({ preventScroll: true }); } catch (error) { /* noop */ }
+      }
+    }
+
+    // Abrir o cerrar el menú flotante nunca debe dejar el canvas congelado.
+    refreshSceneViewport();
+  }
 
   mainContainer.appendChild(canvasArea);
   inspectorPanel = ElementInspector();
@@ -872,14 +1123,20 @@ export function EditorView() {
       : String(current);
 
     if (!rootEl) {
+      // Tocar una zona vacía del canvas suelta la selección y reactiva la cámara.
+      unlockCameraControls();
       if (currentId !== null) editorActions.deselectElement();
       return;
     }
 
     const nextId = String(rootEl.id);
-    if (currentId === nextId) return;
-    if (currentId !== null) editorActions.deselectElement();
-    editorActions.selectElement(nextId);
+    if (currentId !== nextId) {
+      if (currentId !== null) editorActions.deselectElement();
+      editorActions.selectElement(nextId);
+    }
+
+    // Tocar un elemento bloquea la cámara de inmediato (fondo estático).
+    lockCameraControls('selection');
   };
 
   let unbindSceneSelection = null;
@@ -964,6 +1221,16 @@ export function EditorView() {
     `;
 
     sceneEl = sceneWrapper.querySelector('a-scene');
+    sceneEl.__ctiPreviewMode = false;
+    sceneEl.__ctiCameraLocked = false;
+    sceneEl.__ctiCameraLockReason = null;
+    // El componente transform-controls delega en estos hooks para que el
+    // bloqueo/restauración de cámara sea único (look-controls + wasd-controls).
+    sceneEl.__ctiLockCameraControls = (reason) => lockCameraControls(reason || 'gizmo');
+    sceneEl.__ctiUnlockCameraControls = () => unlockCameraControls();
+    lockedCameraControls = null;
+    sceneEl.__ctiGizmoDragging = false;
+    sceneEl.__ctiGizmoDragEnded = false;
     sceneReady = false;
     isPreview = false;
 
@@ -1008,6 +1275,7 @@ export function EditorView() {
 
   const restartScene = (targetSrc) => {
     if (sceneEl) sceneEl.__ctiPreviewMode = false;
+    lockedCameraControls = null;
     unbindSceneSelectionHandlers();
     detachGizmo();
     clearTargetReference();
@@ -1355,6 +1623,17 @@ export function EditorView() {
       modeBtn.setAttribute('aria-pressed', isActive ? 'true' : 'false');
     });
 
+    if (fabGizmoGroup) fabGizmoGroup.hidden = !isPreview;
+    fabModeButtons.forEach((fabBtn, btnMode) => {
+      const isActive = btnMode === mode;
+      fabBtn.disabled = !hasSelection;
+      fabBtn.classList.toggle('is-active', isActive);
+      fabBtn.setAttribute('aria-pressed', isActive ? 'true' : 'false');
+      fabBtn.title = hasSelection
+        ? GIZMO_MODE_BUTTONS.find(item => item.mode === btnMode).title
+        : 'Selecciona un objeto para usar el gizmo';
+    });
+
     deselectBtn.disabled = !hasSelection;
     gizmoHint.style.display = hasSelection ? 'none' : 'inline';
 
@@ -1389,6 +1668,92 @@ export function EditorView() {
   const getPreviewCameraEl = () => (
     sceneEl && sceneEl.querySelector('a-camera')
   );
+
+  // ---------------------------------------------------------------------------
+  // Bloqueo de Cámara Inteligente
+  // - Al tocar/seleccionar un elemento o iniciar un arrastre del gizmo se
+  //   deshabilitan look-controls y wasd-controls: el fondo queda estático.
+  // - Al soltar el gizmo o tocar una zona vacía se restauran exactamente los
+  //   valores previos de ambos controles.
+  // ---------------------------------------------------------------------------
+  const CAMERA_CONTROL_ATTRIBUTES = ['look-controls', 'wasd-controls'];
+
+  const snapshotCameraControls = (cameraEl) => {
+    const snapshot = {};
+    CAMERA_CONTROL_ATTRIBUTES.forEach((attr) => {
+      const current = cameraEl.getAttribute(attr);
+      snapshot[attr] = current && typeof current === 'object' ? { ...current } : current;
+    });
+    return snapshot;
+  };
+
+  const applyDisabledCameraControls = (cameraEl) => {
+    if (!cameraEl) return;
+    cameraEl.setAttribute('look-controls', {
+      enabled: false,
+      mouseEnabled: false,
+      touchEnabled: false
+    });
+    cameraEl.setAttribute('wasd-controls', { enabled: false });
+  };
+
+  const lockCameraControls = (reason = 'selection') => {
+    if (!sceneEl || !isPreview) return;
+    const cameraEl = getPreviewCameraEl();
+    if (!cameraEl) return;
+
+    if (!lockedCameraControls) {
+      lockedCameraControls = {
+        cameraEl,
+        snapshot: snapshotCameraControls(cameraEl)
+      };
+    }
+
+    sceneEl.__ctiCameraLocked = true;
+    sceneEl.__ctiCameraLockReason = reason;
+    applyDisabledCameraControls(cameraEl);
+  };
+
+  const restoreCameraControlsFromSnapshot = (snapshot) => {
+    const cameraEl = getPreviewCameraEl();
+    if (!cameraEl || !snapshot) return;
+
+    CAMERA_CONTROL_ATTRIBUTES.forEach((attr) => {
+      const previous = snapshot[attr];
+      if (previous && typeof previous === 'object') {
+        cameraEl.setAttribute(attr, previous);
+      } else if (typeof previous === 'string' && previous.trim()) {
+        cameraEl.setAttribute(attr, previous);
+      } else {
+        // No había valor explícito: restaurar el comportamiento por defecto.
+        if (attr === 'look-controls') {
+          cameraEl.setAttribute(attr, {
+            enabled: isPreview,
+            mouseEnabled: isPreview,
+            touchEnabled: isPreview
+          });
+        } else {
+          cameraEl.setAttribute(attr, { enabled: isPreview });
+        }
+      }
+    });
+
+    // En AR (fuera de Preview) la cámara nunca debe moverse.
+    if (!isPreview) applyDisabledCameraControls(cameraEl);
+  };
+
+  const unlockCameraControls = () => {
+    const lock = lockedCameraControls;
+    lockedCameraControls = null;
+
+    if (sceneEl) {
+      sceneEl.__ctiCameraLocked = false;
+      sceneEl.__ctiCameraLockReason = null;
+    }
+
+    if (!lock) return;
+    restoreCameraControlsFromSnapshot(lock.snapshot);
+  };
 
   const getPreviewCameraFov = () => {
     const cameraEl = getPreviewCameraEl();
@@ -1832,7 +2197,14 @@ export function EditorView() {
     syncGizmo();
   }));
 
-  unsubscribes.push(store.subscribe('selectedElementId', () => {
+  unsubscribes.push(store.subscribe('selectedElementId', (value) => {
+    const hasSelection = value !== null && value !== undefined && value !== '';
+    if (addMenuOpen) setAddMenuOpen(false);
+    if (hasSelection) {
+      if (isPreview) lockCameraControls('selection');
+    } else {
+      unlockCameraControls();
+    }
     syncGizmo();
   }));
 
@@ -1902,12 +2274,25 @@ export function EditorView() {
       && (viewport.height / layoutHeight) < 0.72;
   };
 
+  function updateListFabState() {
+    if (!fabListBtn) return;
+    fabListBtn.classList.toggle('is-active', listOnlyMode);
+    fabListBtn.setAttribute('aria-pressed', listOnlyMode ? 'true' : 'false');
+    fabListBtn.title = listOnlyMode
+      ? 'Volver a la vista 3D del Editor'
+      : 'Mostrar Lista y Propiedades';
+    fabListBtn.setAttribute('aria-label', listOnlyMode
+      ? 'Volver a la vista 3D del Editor'
+      : 'Lista de elementos y propiedades');
+  }
+
   function refreshListOnlyMode() {
     editingProperty = isEditablePropertyTarget(document.activeElement);
     keyboardIsOpen = isVirtualKeyboardOpen();
     const shouldUseListOnly = Boolean(
-      mobileQuery.matches && (editingProperty || keyboardIsOpen)
+      mobileQuery.matches && (manualListMode || editingProperty || keyboardIsOpen)
     );
+    const wasListOnly = listOnlyMode;
 
     listOnlyMode = shouldUseListOnly;
     mainContainer.classList.toggle('is-list-only', listOnlyMode);
@@ -1915,6 +2300,14 @@ export function EditorView() {
 
     if (listOnlyMode) {
       pinchState = null;
+    }
+
+    updateListFabState();
+
+    // Al salir de Solo Lista el canvas vuelve a ser visible: recalcular tamaño
+    // y forzar un render para que A-Frame no quede congelado.
+    if (wasListOnly && !listOnlyMode) {
+      refreshSceneViewport();
     }
   }
 
@@ -1924,10 +2317,59 @@ export function EditorView() {
     ignoreKeyboardCheckUntil = Date.now() + 350;
     editingProperty = false;
     keyboardIsOpen = false;
+    manualListMode = false;
     listOnlyMode = false;
     mainContainer.classList.remove('is-list-only');
     mainContainer.dataset.editorMode = 'scene';
+    updateListFabState();
+    refreshSceneViewport();
   }
+
+  function toggleListPanel() {
+    if (!mobileQuery.matches) {
+      // Escritorio: el FAB no se muestra, pero si se invoca enfoca el inspector.
+      if (inspectorPanel) {
+        try { inspectorPanel.scrollIntoView({ behavior: 'smooth', block: 'start' }); } catch (error) { /* noop */ }
+        const target = inspectorPanel.querySelector(
+          '.inspector-list .inspector-item, .inspector-item, input, select, button'
+        );
+        if (target && typeof target.focus === 'function') {
+          try { target.focus({ preventScroll: true }); } catch (error) { /* noop */ }
+        }
+      }
+      refreshSceneViewport();
+      return;
+    }
+
+    if (addMenuOpen) setAddMenuOpen(false);
+
+    if (listOnlyMode) {
+      manualListMode = false;
+      exitListOnlyMode();
+      return;
+    }
+
+    manualListMode = true;
+    refreshListOnlyMode();
+    if (inspectorPanel) {
+      try { inspectorPanel.scrollIntoView({ behavior: 'smooth', block: 'nearest' }); } catch (error) { /* noop */ }
+    }
+    refreshSceneViewport();
+  }
+
+  const onDocumentKeyDown = (event) => {
+    if (event.key !== 'Escape' && event.key !== 'Esc') return;
+    if (addMenuOpen) {
+      event.preventDefault();
+      setAddMenuOpen(false);
+      return;
+    }
+    if (listOnlyMode && manualListMode) {
+      event.preventDefault();
+      exitListOnlyMode();
+    }
+  };
+  document.addEventListener('keydown', onDocumentKeyDown);
 
   const onInspectorFocusIn = () => refreshListOnlyMode();
   const onInspectorFocusOut = () => {
@@ -1969,6 +2411,19 @@ export function EditorView() {
   const releaseEditor = () => {
     if (disposed) return;
     disposed = true;
+
+    if (viewportRefreshRaf) {
+      window.cancelAnimationFrame(viewportRefreshRaf);
+      viewportRefreshRaf = 0;
+    }
+    if (viewportRefreshTimer) {
+      window.clearTimeout(viewportRefreshTimer);
+      viewportRefreshTimer = 0;
+    }
+    document.removeEventListener('keydown', onDocumentKeyDown);
+    addMenuOpen = false;
+    manualListMode = false;
+    lockedCameraControls = null;
 
     window.removeEventListener('hashchange', releaseEditor);
     window.removeEventListener('pagehide', releaseEditor);

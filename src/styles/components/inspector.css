@@ -734,19 +734,24 @@
     touch-action: none !important;
   }
 
-  /* Toolbar compacta: acciones en fila desplazable + gizmo táctil debajo */
+  /* Toolbar compacta (Preview/Target): los añadir viven en el FAB "+" y
+     el gizmo en los FAB circulares de la esquina inferior derecha. */
   .view--editor .editor-toolbar {
     top: 0.5rem;
-    right: 0.5rem;
+    right: auto;
     left: 0.5rem;
     flex-direction: column;
     flex-wrap: nowrap;
     align-items: stretch;
     gap: 0.4rem;
-    max-width: none;
+    max-width: calc(100% - 5.5rem);
     padding: 0.45rem;
     overflow: hidden;
     border-radius: var(--radius-xl);
+  }
+
+  .view--editor .editor-toolbar__actions .editor-add-action {
+    display: none;
   }
 
   .view--editor .editor-toolbar__actions {
@@ -776,16 +781,12 @@
   }
 
   .view--editor .editor-toolbar .gizmo-panel {
-    flex: 0 0 auto;
-    flex-basis: auto;
-    gap: 0.4rem;
-    width: 100%;
-    padding: 0.45rem 0 0;
+    display: none !important;
   }
 
   .view--editor .editor-center-camera.btn {
     right: 0.75rem;
-    bottom: 0.75rem;
+    bottom: 5rem;
     min-height: 44px;
     padding: 0.55rem 0.9rem;
     font-size: var(--font-size-sm);
@@ -793,9 +794,9 @@
 
   .view--editor .preview-badge {
     right: auto;
-    bottom: 0.8rem;
+    bottom: 5rem;
     left: 0.75rem;
-    max-width: calc(100% - 10.5rem);
+    max-width: calc(100% - 11.5rem);
     padding: 0.35rem 0.6rem;
     border-radius: var(--radius-lg);
     font-size: 0.6875rem;

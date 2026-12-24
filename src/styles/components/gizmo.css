@@ -117,3 +117,194 @@
     line-height: 1.35;
   }
 }
+
+/* ============================================
+   FABs móviles circulares (Glass/Neumorphism)
+   - Inferior derecha: Mover / Rotar / Escalar
+   - Superior derecha: "+" (menú flotante de añadir)
+   - Inferior izquierda: Lista / Propiedades
+   Solo se muestran en móvil (<= 768px); en escritorio manda la toolbar.
+   ============================================ */
+.editor-fab.btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 54px;
+  height: 54px;
+  min-width: 54px;
+  min-height: 54px;
+  padding: 0;
+  background: var(--canvas-glass-bg);
+  -webkit-backdrop-filter: blur(14px) saturate(140%);
+  backdrop-filter: blur(14px) saturate(140%);
+  border: 1px solid var(--canvas-glass-border);
+  border-radius: 50%;
+  box-shadow:
+    var(--canvas-glass-shadow),
+    inset 0 1px 0 rgba(255, 255, 255, 0.18),
+    inset 0 -2px 6px rgba(0, 0, 0, 0.28);
+  color: var(--canvas-text);
+  font-size: 0.6875rem;
+  font-weight: var(--font-weight-semibold);
+  line-height: 1.05;
+  letter-spacing: 0.01em;
+  text-align: center;
+  white-space: normal;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+  transition: transform 0.15s ease, background-color 0.15s ease,
+    border-color 0.15s ease, color 0.15s ease, box-shadow 0.15s ease, opacity 0.15s ease;
+}
+
+.editor-fab.btn:hover:not(:disabled) {
+  border-color: var(--color-primary);
+  color: #ffffff;
+}
+
+.editor-fab.btn:active:not(:disabled) {
+  transform: scale(0.94);
+}
+
+.editor-fab.btn:disabled {
+  opacity: 0.42;
+  cursor: not-allowed;
+  transform: none;
+}
+
+.editor-fab.btn.is-active,
+.editor-fab.btn.is-open {
+  background: linear-gradient(135deg, var(--color-primary), var(--color-secondary));
+  border-color: transparent;
+  color: var(--color-on-primary);
+  box-shadow:
+    0 10px 24px -10px var(--accent-border),
+    inset 0 1px 0 rgba(255, 255, 255, 0.28);
+}
+
+.editor-fab--add.btn {
+  font-size: 1.9rem;
+  font-weight: 400;
+  line-height: 1;
+}
+
+.editor-fab--add.btn.is-open {
+  transform: rotate(45deg);
+}
+
+/* En escritorio los FAB y el menú flotante no se muestran */
+.editor-fab-group,
+.editor-fab.btn.editor-fab--add,
+.editor-fab.btn.editor-fab--list,
+.editor-fab-backdrop,
+.editor-add-menu {
+  display: none;
+}
+
+@media (max-width: 768px) {
+  .view--editor .editor-fab-group {
+    position: absolute;
+    right: 0.75rem;
+    bottom: 0.75rem;
+    z-index: 12;
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    gap: 0.5rem;
+  }
+
+  .view--editor .editor-fab-group[hidden] {
+    display: none !important;
+  }
+
+  .view--editor .editor-fab--add.btn {
+    position: absolute;
+    top: 0.75rem;
+    right: 0.75rem;
+    z-index: 17;
+    display: inline-flex;
+  }
+
+  .view--editor .editor-fab--list.btn {
+    position: absolute;
+    left: 0.75rem;
+    bottom: 0.75rem;
+    z-index: 12;
+    display: inline-flex;
+  }
+
+  .view--editor .editor-fab-backdrop {
+    position: absolute;
+    inset: 0;
+    z-index: 15;
+    display: block;
+    background: rgba(4, 6, 10, 0.28);
+    -webkit-backdrop-filter: blur(1px);
+    backdrop-filter: blur(1px);
+    touch-action: manipulation;
+  }
+
+  .view--editor .editor-fab-backdrop[hidden] {
+    display: none !important;
+  }
+
+  .view--editor .editor-add-menu {
+    position: absolute;
+    top: 4.75rem;
+    right: 0.75rem;
+    z-index: 16;
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 0.5rem;
+    width: min(19rem, calc(100% - 1.5rem));
+    max-height: calc(100% - 6rem);
+    padding: 0.75rem;
+    overflow-x: hidden;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    background: rgba(12, 15, 22, 0.88);
+    -webkit-backdrop-filter: blur(18px) saturate(140%);
+    backdrop-filter: blur(18px) saturate(140%);
+    border: 1px solid var(--canvas-glass-border);
+    border-radius: var(--radius-xl);
+    box-shadow:
+      0 22px 48px -14px rgba(0, 0, 0, 0.72),
+      var(--glass-highlight);
+    color: var(--canvas-text);
+  }
+
+  .view--editor .editor-add-menu[hidden] {
+    display: none !important;
+  }
+
+  .editor-add-menu__title {
+    grid-column: 1 / -1;
+    margin-bottom: 0.1rem;
+    color: var(--canvas-text-muted);
+    font-size: var(--font-size-xs);
+    font-weight: var(--font-weight-semibold);
+    letter-spacing: 0.05em;
+    text-transform: uppercase;
+  }
+
+  .editor-add-menu .editor-add-menu__item.btn {
+    justify-content: flex-start;
+    width: 100%;
+    min-width: 0;
+    min-height: 46px;
+    padding: 0.55rem 0.75rem;
+    background: rgba(255, 255, 255, 0.06);
+    border-color: rgba(255, 255, 255, 0.18);
+    border-radius: var(--radius-lg);
+    color: var(--canvas-text);
+    font-size: var(--font-size-sm);
+    touch-action: manipulation;
+  }
+
+  .editor-add-menu .editor-add-menu__item.btn:hover:not(:disabled),
+  .editor-add-menu .editor-add-menu__item.btn:focus-visible {
+    background: rgba(255, 255, 255, 0.14);
+    border-color: var(--color-primary);
+    color: var(--color-primary);
+    outline: none;
+  }
+}

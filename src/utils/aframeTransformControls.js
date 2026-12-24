@@ -19,7 +19,8 @@ const componentDefinition = {
 
   init() {
     this.controls = null;
-    this.lockedLookControls = null;
+    this.lockedCameraControls = null;
+    this.usedSceneCameraHook = false;
     this.cameraEl = null;
     this.sceneEl = null;
     this.onObjectChange = this.onObjectChange.bind(this);
@@ -121,21 +122,34 @@ const componentDefinition = {
   },
 
   /**
-   * Mientras se arrastra un eje/anillo del gizmo, look-controls (mousedown y
-   * touchstart sobre el canvas) también rotaría la cámara. Lo desactivamos
-   * temporalmente y lo restauramos al soltar.
+   * Mientras se toca un elemento o se arrastra un eje/anillo del gizmo,
+   * look-controls y wasd-controls (mousedown/touchstart y teclas sobre el
+   * canvas) también moverían la cámara. El editor expone un bloqueo central
+   * que guarda el estado previo de ambos controles y los restaura al soltar
+   * o tocar una zona vacía. Si por algún motivo no está disponible, aplicamos
+   * el mismo bloqueo aquí como respaldo.
    */
   lockLookControls() {
+    const sceneEl = this.sceneEl;
+
+    if (sceneEl && typeof sceneEl.__ctiLockCameraControls === 'function') {
+      sceneEl.__ctiLockCameraControls('gizmo');
+      this.usedSceneCameraHook = true;
+      return;
+    }
+
+    this.usedSceneCameraHook = false;
+    if (this.lockedCameraControls) return;
+
     const cameraEl = this.cameraEl;
     if (!cameraEl) return;
 
-    const current = cameraEl.getAttribute('look-controls');
-    if (!current || !current.enabled) return;
+    const look = cameraEl.getAttribute('look-controls');
+    const wasd = cameraEl.getAttribute('wasd-controls');
 
-    this.lockedLookControls = {
-      enabled: current.enabled !== false,
-      mouseEnabled: current.mouseEnabled !== false,
-      touchEnabled: current.touchEnabled !== false
+    this.lockedCameraControls = {
+      look: look && typeof look === 'object' ? { ...look } : look,
+      wasd: wasd && typeof wasd === 'object' ? { ...wasd } : wasd
     };
 
     cameraEl.setAttribute('look-controls', {
@@ -143,26 +157,52 @@ const componentDefinition = {
       mouseEnabled: false,
       touchEnabled: false
     });
+    cameraEl.setAttribute('wasd-controls', { enabled: false });
   },
 
   restoreLookControls() {
-    const previous = this.lockedLookControls;
-    this.lockedLookControls = null;
+    const sceneEl = this.sceneEl;
+
+    if (this.usedSceneCameraHook) {
+      this.usedSceneCameraHook = false;
+      if (sceneEl && typeof sceneEl.__ctiUnlockCameraControls === 'function') {
+        sceneEl.__ctiUnlockCameraControls('gizmo');
+      }
+      return;
+    }
+
+    const previous = this.lockedCameraControls;
+    this.lockedCameraControls = null;
     if (!previous) return;
 
-    const sceneEl = this.sceneEl;
     const cameraEl = this.cameraEl;
     if (!sceneEl || !cameraEl) return;
 
     // Si salimos de Modo Preview mientras se arrastraba, no reactivar la cámara.
     if (sceneEl.__ctiPreviewMode !== true) return;
-    if (!cameraEl.getAttribute('look-controls')) return;
+    // El editor mantiene un bloqueo activo (p. ej. selección): no pisarlo.
+    if (sceneEl.__ctiCameraLocked) return;
+    if (!cameraEl.isConnected) return;
 
-    cameraEl.setAttribute('look-controls', {
-      enabled: previous.enabled,
-      mouseEnabled: previous.mouseEnabled,
-      touchEnabled: previous.touchEnabled
-    });
+    if (previous.look && typeof previous.look === 'object') {
+      cameraEl.setAttribute('look-controls', previous.look);
+    } else if (typeof previous.look === 'string' && previous.look.trim()) {
+      cameraEl.setAttribute('look-controls', previous.look);
+    } else {
+      cameraEl.setAttribute('look-controls', {
+        enabled: true,
+        mouseEnabled: true,
+        touchEnabled: true
+      });
+    }
+
+    if (previous.wasd && typeof previous.wasd === 'object') {
+      cameraEl.setAttribute('wasd-controls', previous.wasd);
+    } else if (typeof previous.wasd === 'string' && previous.wasd.trim()) {
+      cameraEl.setAttribute('wasd-controls', previous.wasd);
+    } else {
+      cameraEl.setAttribute('wasd-controls', { enabled: true });
+    }
   },
 
   onDraggingChanged(event) {
