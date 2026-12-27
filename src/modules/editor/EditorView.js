@@ -6,14 +6,14 @@ import { ElementInspector } from './ElementInspector';
 import {
   editorActions,
   getProjectIdFromUrl,
-  flushSave,
+  saveProjectNow,
   clampTargetReferenceOpacity
 } from './store/editorStore';
 import { store } from '@core/Store';
 import { onViewCleanup } from '@core/lifecycle';
 import { getProject, uploadTargetFile, updateProjectTarget } from '@core/database';
 import { applyMediaTextureTransform } from '@utils/arTexture';
-import { buildMindarImageAttribute } from '@utils/mindarConfig';
+import { buildMindarImageAttribute, isMobileDevice } from '@utils/mindarConfig';
 import { getTargetReferenceUrl } from '@utils/mindarTargetCompiler';
 import { teardownARScene, guardMindarResize } from '@utils/arTeardown';
 import { ensureTransformControlsComponent, DEFAULT_GIZMO_SIZE } from '@utils/aframeTransformControls';
@@ -40,6 +40,10 @@ const PREVIEW_CAMERA_POSITION = '0 0 2';
 // UX móvil del Editor (< 768px)
 const EDITOR_MOBILE_QUERY = '(max-width: 768px)';
 const MOBILE_GIZMO_FACTOR = 1.5;
+// Densidad máxima de píxeles del canvas WebGL del Editor: 1.5 en móvil
+// (evita sombrear 3x píxeles sin pérdida perceptible de nitidez) y 2 en escritorio.
+const MOBILE_MAX_PIXEL_RATIO = 1.5;
+const DESKTOP_MAX_PIXEL_RATIO = 2;
 const PREVIEW_CAMERA_FOV = 60;
 const PREVIEW_CAMERA_FOV_MIN = 25;
 const PREVIEW_CAMERA_FOV_MAX = 95;
@@ -78,13 +82,45 @@ export function EditorView() {
   let keyboardIsOpen = false;
   let listOnlyMode = false;
   let manualListMode = false;
+  // Panel de propiedades colapsable en móvil: oculto por defecto para
+  // maximizar el área 3D.
+  let propertiesOpen = !mobileQuery.matches;
+  let propertiesUserToggled = false;
   let addMenuOpen = false;
   let pinchState = null;
+  // Bloqueo manual de cámara (botón 🔒): persistente hasta que el usuario lo
+  // desactiva. Convive con el bloqueo temporal (selección / gizmo).
+  let manualCameraLocked = false;
   // Estado de los controles de cámara antes del bloqueo inteligente
   // (look-controls + wasd-controls). Se conserva para restaurarlos al soltar.
   let lockedCameraControls = null;
   let viewportRefreshRaf = 0;
   let viewportRefreshTimer = 0;
+  let saveToastTimer = 0;
+  let savingProject = false;
+  let saveBtn = null;
+  let saveToast = null;
+
+  const getEditorPixelRatio = () => {
+    const dpr = Number(window.devicePixelRatio) || 1;
+    const cap = isMobileDevice() ? MOBILE_MAX_PIXEL_RATIO : DESKTOP_MAX_PIXEL_RATIO;
+    return Math.min(dpr, cap);
+  };
+
+  /**
+   * Limita el devicePixelRatio del renderer WebGL del Editor. A-Frame lo
+   * reinicia al tamaño de pantalla en cada resize; se reaplica tras cargar
+   * la escena, en renderstart y en cada cambio de viewport.
+   */
+  const applyEditorPixelRatioCap = () => {
+    if (disposed || !sceneEl || !sceneEl.renderer) return;
+    const renderer = sceneEl.renderer;
+    if (typeof renderer.setPixelRatio !== 'function' || typeof renderer.getPixelRatio !== 'function') return;
+    const targetRatio = getEditorPixelRatio();
+    if (Math.abs(renderer.getPixelRatio() - targetRatio) > 0.001) {
+      renderer.setPixelRatio(targetRatio);
+    }
+  };
 
   // Plano 2D de referencia del target (solo guía visual en Modo Preview)
   let targetRefRoot = null;
@@ -445,14 +481,21 @@ export function EditorView() {
       sceneEl.__ctiPreviewMode = isPreview;
     }
 
-    // Al salir de Preview el bloqueo inteligente deja de tener sentido:
-    // la cámara AR debe quedar completamente desactivada.
+    // Al salir de Preview el bloqueo temporal deja de tener sentido: la
+    // cámara AR debe quedar completamente desactivada. El bloqueo manual (🔒)
+    // se conserva para cuando se vuelva a Modo Preview.
     if (!isPreview) {
       lockedCameraControls = null;
-      if (sceneEl) {
-        sceneEl.__ctiCameraLocked = false;
-        sceneEl.__ctiCameraLockReason = null;
-      }
+    }
+
+    if (sceneEl) {
+      const cameraBlocked = Boolean(
+        isPreview && (manualCameraLocked || lockedCameraControls)
+      );
+      sceneEl.__ctiCameraLocked = cameraBlocked;
+      sceneEl.__ctiCameraLockReason = cameraBlocked
+        ? ((lockedCameraControls && lockedCameraControls.reason) || 'manual')
+        : null;
     }
 
     if (isPreview) {
@@ -471,16 +514,11 @@ export function EditorView() {
 
     const camera = sceneEl && sceneEl.querySelector('a-camera');
     if (camera) {
-      const cameraLocked = Boolean(isPreview && lockedCameraControls);
       if (isPreview) {
         // look-controls y wasd-controls: ambos mueven la cámara. Se desactivan
-        // durante el bloqueo inteligente para que el fondo quede estático.
-        camera.setAttribute('look-controls', {
-          enabled: !cameraLocked,
-          mouseEnabled: !cameraLocked,
-          touchEnabled: !cameraLocked
-        });
-        camera.setAttribute('wasd-controls', { enabled: !cameraLocked });
+        // con el bloqueo manual (🔒) y con el bloqueo temporal (selección o
+        // arrastre del gizmo) para que el fondo quede estático.
+        applyPreviewCameraControls();
         camera.setAttribute('position', PREVIEW_CAMERA_POSITION);
         camera.setAttribute('rotation', '0 0 0');
         // MindAR deja un near/far derivado de la cámara real que recorta los
@@ -546,10 +584,12 @@ export function EditorView() {
         || 0
       );
 
+      applyEditorPixelRatioCap();
+
       if (width > 0 && height > 0) {
         const pixelRatio = typeof renderer.getPixelRatio === 'function'
           ? renderer.getPixelRatio()
-          : (window.devicePixelRatio || 1);
+          : getEditorPixelRatio();
         const expectedWidth = Math.round(width * pixelRatio);
         const expectedHeight = Math.round(height * pixelRatio);
 
@@ -787,6 +827,62 @@ export function EditorView() {
   renderPreviewButton(Boolean(store.get('isPreviewMode')));
   toolbarActions.appendChild(previewBtn);
 
+  // Toast temporal para confirmar el guardado manual.
+  saveToast = createElement('div', {
+    classNames: ['editor-save-toast'],
+    attributes: { role: 'status', 'aria-live': 'polite' }
+  });
+  saveToast.hidden = true;
+  canvasArea.appendChild(saveToast);
+
+  const showSaveToast = (message, isError = false) => {
+    if (disposed || !saveToast) return;
+    saveToast.textContent = message;
+    saveToast.classList.toggle('is-error', Boolean(isError));
+    saveToast.hidden = false;
+    if (saveToastTimer) window.clearTimeout(saveToastTimer);
+    saveToastTimer = window.setTimeout(() => {
+      saveToastTimer = 0;
+      if (saveToast) saveToast.hidden = true;
+    }, 2400);
+  };
+
+  const handleSaveProject = async () => {
+    if (savingProject || disposed) return;
+    savingProject = true;
+    if (saveBtn) {
+      saveBtn.disabled = true;
+      saveBtn.setAttribute('aria-busy', 'true');
+    }
+    try {
+      await saveProjectNow();
+      if (disposed) return;
+      showSaveToast('Proyecto guardado');
+    } catch (error) {
+      console.error('Error guardando el proyecto:', error);
+      if (disposed) return;
+      showSaveToast('No se pudo guardar el proyecto', true);
+    } finally {
+      savingProject = false;
+      if (!disposed && saveBtn) {
+        saveBtn.disabled = false;
+        saveBtn.removeAttribute('aria-busy');
+      }
+    }
+  };
+
+  // Guardado manual: botón junto a "Salir de Preview" en la barra superior.
+  saveBtn = Button({
+    variant: 'outline',
+    size: 'sm',
+    label: '💾 Guardar',
+    className: 'editor-save-btn',
+    onClick: () => { void handleSaveProject(); }
+  });
+  saveBtn.setAttribute('type', 'button');
+  saveBtn.title = 'Guardar los cambios del proyecto';
+  toolbarActions.appendChild(saveBtn);
+
   const targetBtn = Button({ variant: 'outline', size: 'sm', label: 'Target AR', onClick: openTargetModal });
   targetBtn.disabled = true;
   toolbarActions.appendChild(targetBtn);
@@ -973,6 +1069,36 @@ export function EditorView() {
   fabListBtn.setAttribute('aria-pressed', 'false');
   fabListBtn.title = 'Mostrar Lista y Propiedades';
   canvasArea.appendChild(fabListBtn);
+
+  // Botón colapsable "⚙️ Propiedades": muestra u oculta el panel de
+  // propiedades numéricas del inspector. En móvil arranca oculto.
+  const fabPropertiesBtn = Button({
+    variant: 'outline',
+    size: 'sm',
+    label: '⚙️ Propiedades',
+    className: 'editor-fab-properties',
+    onClick: () => togglePropertiesPanel()
+  });
+  fabPropertiesBtn.setAttribute('type', 'button');
+  fabPropertiesBtn.setAttribute('aria-controls', 'editor-inspector-panel');
+  fabPropertiesBtn.setAttribute('aria-expanded', propertiesOpen ? 'true' : 'false');
+  canvasArea.appendChild(fabPropertiesBtn);
+
+  // Botón flotante de bloqueo manual de cámara (🔒): al activarlo se
+  // deshabilitan look-controls y wasd-controls; al desactivarlo vuelven
+  // a estar disponibles (si no hay un bloqueo temporal de selección/gizmo).
+  const fabCameraLockBtn = Button({
+    variant: 'outline',
+    size: 'sm',
+    label: '🔒',
+    className: 'editor-fab editor-fab--camera-lock',
+    onClick: () => toggleManualCameraLock()
+  });
+  fabCameraLockBtn.setAttribute('type', 'button');
+  fabCameraLockBtn.setAttribute('aria-pressed', 'false');
+  fabCameraLockBtn.setAttribute('aria-label', 'Bloquear cámara');
+  fabCameraLockBtn.title = 'Bloquear cámara (fija la vista 3D)';
+  canvasArea.appendChild(fabCameraLockBtn);
 
   function setAddMenuOpen(open) {
     const next = Boolean(open);
@@ -1207,10 +1333,14 @@ export function EditorView() {
 
     currentTargetSrc = targetSrc || DEFAULT_TARGET_SRC;
 
+    // En móvil se fuerza antialias: false y high-performance para aligerar la
+    // GPU; en escritorio se mantiene el antialias para máxima nitidez.
+    const antialias = isMobileDevice() ? 'false' : 'true';
+
     // autoStart: false -> nosotros controlamos cuándo arranca la cámara.
     // Así abrir el editor en Modo Preview no enciende la webcam.
     sceneWrapper.innerHTML = `
-      <a-scene mindar-image="${buildMindarImageAttribute({ targetSrc: currentTargetSrc, autoStart: false })}" embedded renderer="alpha: true; colorManagement: true;" vr-mode-ui="enabled: false">
+      <a-scene mindar-image="${buildMindarImageAttribute({ targetSrc: currentTargetSrc, autoStart: false })}" embedded renderer="antialias: ${antialias}; alpha: true; colorManagement: true; powerPreference: high-performance;" vr-mode-ui="enabled: false">
         <a-assets></a-assets>
         <a-camera position="0 0 0" look-controls="enabled: false">
           <a-entity cursor="rayOrigin: mouse; fuse: false" raycaster="objects: .editable"></a-entity>
@@ -1250,9 +1380,12 @@ export function EditorView() {
       });
     }
 
+    sceneEl.addEventListener('renderstart', applyEditorPixelRatioCap, { once: true });
+
     sceneEl.addEventListener('loaded', () => {
       if (disposed) return;
       console.log('A-Scene lista');
+      applyEditorPixelRatioCap();
       guardMindarResize(getSystem());
       sceneReady = true;
       applyPreviewMode(true);
@@ -1697,6 +1830,69 @@ export function EditorView() {
     cameraEl.setAttribute('wasd-controls', { enabled: false });
   };
 
+  const isCameraControlsLocked = () => Boolean(
+    manualCameraLocked || lockedCameraControls
+  );
+
+  /**
+   * Aplica el estado efectivo de los controles de cámara: solo se mueven en
+   * Modo Preview y cuando no hay ni bloqueo manual (🔒) ni temporal activo.
+   */
+  const applyPreviewCameraControls = () => {
+    if (!sceneEl) return;
+    const cameraEl = getPreviewCameraEl();
+    if (!cameraEl) return;
+
+    if (!isPreview || isCameraControlsLocked()) {
+      applyDisabledCameraControls(cameraEl);
+      return;
+    }
+
+    cameraEl.setAttribute('look-controls', {
+      enabled: true,
+      mouseEnabled: true,
+      touchEnabled: true
+    });
+    cameraEl.setAttribute('wasd-controls', { enabled: true });
+  };
+
+  function renderCameraLockButton() {
+    if (!fabCameraLockBtn) return;
+    const temporaryLocked = !manualCameraLocked && Boolean(lockedCameraControls);
+    fabCameraLockBtn.classList.toggle('is-active', manualCameraLocked);
+    fabCameraLockBtn.classList.toggle('is-temporary', temporaryLocked);
+    fabCameraLockBtn.setAttribute('aria-pressed', manualCameraLocked ? 'true' : 'false');
+
+    let label = 'Bloquear cámara';
+    let title = 'Bloquear cámara (fija la vista 3D)';
+    if (manualCameraLocked) {
+      label = 'Desbloquear cámara';
+      title = 'Desbloquear cámara (permitir mover la vista en Modo Preview)';
+    } else if (temporaryLocked) {
+      title = 'Cámara fija mientras hay una selección o se arrastra el gizmo';
+    }
+    fabCameraLockBtn.setAttribute('aria-label', label);
+    fabCameraLockBtn.title = title;
+  }
+
+  function syncCameraLockFlags() {
+    if (!sceneEl) return;
+    const cameraBlocked = Boolean(isPreview && isCameraControlsLocked());
+    sceneEl.__ctiCameraLocked = cameraBlocked;
+    sceneEl.__ctiCameraLockReason = cameraBlocked
+      ? ((lockedCameraControls && lockedCameraControls.reason)
+        || (manualCameraLocked ? 'manual' : null))
+      : null;
+  }
+
+  function toggleManualCameraLock() {
+    manualCameraLocked = !manualCameraLocked;
+    syncCameraLockFlags();
+    renderCameraLockButton();
+    applyPreviewCameraControls();
+    refreshSceneViewport();
+  }
+
   const lockCameraControls = (reason = 'selection') => {
     if (!sceneEl || !isPreview) return;
     const cameraEl = getPreviewCameraEl();
@@ -1705,54 +1901,28 @@ export function EditorView() {
     if (!lockedCameraControls) {
       lockedCameraControls = {
         cameraEl,
+        reason,
         snapshot: snapshotCameraControls(cameraEl)
       };
+    } else {
+      lockedCameraControls.reason = reason;
     }
 
     sceneEl.__ctiCameraLocked = true;
     sceneEl.__ctiCameraLockReason = reason;
     applyDisabledCameraControls(cameraEl);
-  };
-
-  const restoreCameraControlsFromSnapshot = (snapshot) => {
-    const cameraEl = getPreviewCameraEl();
-    if (!cameraEl || !snapshot) return;
-
-    CAMERA_CONTROL_ATTRIBUTES.forEach((attr) => {
-      const previous = snapshot[attr];
-      if (previous && typeof previous === 'object') {
-        cameraEl.setAttribute(attr, previous);
-      } else if (typeof previous === 'string' && previous.trim()) {
-        cameraEl.setAttribute(attr, previous);
-      } else {
-        // No había valor explícito: restaurar el comportamiento por defecto.
-        if (attr === 'look-controls') {
-          cameraEl.setAttribute(attr, {
-            enabled: isPreview,
-            mouseEnabled: isPreview,
-            touchEnabled: isPreview
-          });
-        } else {
-          cameraEl.setAttribute(attr, { enabled: isPreview });
-        }
-      }
-    });
-
-    // En AR (fuera de Preview) la cámara nunca debe moverse.
-    if (!isPreview) applyDisabledCameraControls(cameraEl);
+    renderCameraLockButton();
   };
 
   const unlockCameraControls = () => {
-    const lock = lockedCameraControls;
+    const hadLock = Boolean(lockedCameraControls);
     lockedCameraControls = null;
-
-    if (sceneEl) {
-      sceneEl.__ctiCameraLocked = false;
-      sceneEl.__ctiCameraLockReason = null;
-    }
-
-    if (!lock) return;
-    restoreCameraControlsFromSnapshot(lock.snapshot);
+    syncCameraLockFlags();
+    renderCameraLockButton();
+    if (!hadLock) return;
+    // Si el bloqueo manual (🔒) sigue activo, la cámara permanece fija:
+    // applyPreviewCameraControls decide según Preview y bloqueos activos.
+    applyPreviewCameraControls();
   };
 
   const getPreviewCameraFov = () => {
@@ -2357,6 +2527,54 @@ export function EditorView() {
     refreshSceneViewport();
   }
 
+  // Panel de propiedades colapsable (⚙️ Propiedades): en móvil se oculta por
+  // defecto y, al abrirse, se muestra bajo el canvas; al cerrarse el canvas se
+  // expande para maximizar el área 3D. En escritorio el panel siempre está.
+  function renderPropertiesToggle() {
+    const collapsed = Boolean(mobileQuery.matches && !propertiesOpen);
+    mainContainer.classList.toggle('is-properties-collapsed', collapsed);
+    mainContainer.dataset.properties = collapsed ? 'collapsed' : 'open';
+    if (!fabPropertiesBtn) return;
+
+    fabPropertiesBtn.classList.toggle('is-active', propertiesOpen);
+    fabPropertiesBtn.setAttribute('aria-expanded', propertiesOpen ? 'true' : 'false');
+    const label = propertiesOpen
+      ? 'Ocultar panel de propiedades'
+      : 'Mostrar panel de propiedades';
+    fabPropertiesBtn.setAttribute('aria-label', label);
+    fabPropertiesBtn.title = label;
+  }
+
+  function togglePropertiesPanel() {
+    if (addMenuOpen) setAddMenuOpen(false);
+
+    if (!mobileQuery.matches) {
+      // Escritorio: el panel ya está visible; lo llevamos a la vista.
+      if (inspectorPanel) {
+        try { inspectorPanel.scrollIntoView({ behavior: 'smooth', block: 'start' }); } catch (error) { /* noop */ }
+      }
+      refreshSceneViewport();
+      return;
+    }
+
+    if (listOnlyMode) {
+      // Salir de Solo Lista mostrando canvas + panel de propiedades.
+      manualListMode = false;
+      exitListOnlyMode();
+      propertiesOpen = true;
+    } else {
+      propertiesOpen = !propertiesOpen;
+    }
+    propertiesUserToggled = true;
+    renderPropertiesToggle();
+
+    if (propertiesOpen && inspectorPanel) {
+      try { inspectorPanel.scrollIntoView({ behavior: 'smooth', block: 'start' }); } catch (error) { /* noop */ }
+    }
+    // Mostrar/ocultar el panel cambia el alto del canvas: recalcular y pintar.
+    refreshSceneViewport();
+  }
+
   const onDocumentKeyDown = (event) => {
     if (event.key !== 'Escape' && event.key !== 'Esc') return;
     if (addMenuOpen) {
@@ -2378,12 +2596,17 @@ export function EditorView() {
     }, 0);
   };
   const onViewportChange = () => {
-    if (!disposed) refreshListOnlyMode();
+    if (disposed) return;
+    applyEditorPixelRatioCap();
+    refreshListOnlyMode();
   };
   const onMobileQueryChange = () => {
     if (disposed) return;
+    if (!propertiesUserToggled) propertiesOpen = !mobileQuery.matches;
+    renderPropertiesToggle();
     refreshListOnlyMode();
     syncGizmo();
+    refreshSceneViewport();
   };
 
   inspectorPanel.addEventListener('focusin', onInspectorFocusIn);
@@ -2401,6 +2624,8 @@ export function EditorView() {
   }
 
   refreshListOnlyMode();
+  renderPropertiesToggle();
+  renderCameraLockButton();
   renderGizmoPanel();
 
   /**
@@ -2420,9 +2645,17 @@ export function EditorView() {
       window.clearTimeout(viewportRefreshTimer);
       viewportRefreshTimer = 0;
     }
+    if (saveToastTimer) {
+      window.clearTimeout(saveToastTimer);
+      saveToastTimer = 0;
+    }
+    if (saveToast) saveToast.hidden = true;
+    savingProject = false;
     document.removeEventListener('keydown', onDocumentKeyDown);
     addMenuOpen = false;
     manualListMode = false;
+    manualCameraLocked = false;
+    propertiesUserToggled = false;
     lockedCameraControls = null;
 
     window.removeEventListener('hashchange', releaseEditor);
@@ -2447,8 +2680,6 @@ export function EditorView() {
     unsubscribes.forEach((unsubscribe) => {
       try { unsubscribe(); } catch (error) { /* noop */ }
     });
-
-    flushSave().catch(() => {});
 
     // Cerrar el modal de Target si quedó abierto
     document.querySelectorAll('body > .modal-overlay').forEach((el) => el.remove());

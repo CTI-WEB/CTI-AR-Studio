@@ -256,14 +256,17 @@ export function PlayerView() {
 
     // Videos del Player: se precargan (preload="auto") pero NO se reproducen
     // al cargar. Solo avanzan cuando MindAR detecta el target:
-    //  - targetFound -> play() (reanuda desde el frame actual)
+    //  - targetFound -> intenta play() con audio (muted = false). Si el
+    //    navegador lo bloquea (NotAllowedError), cae a silencio y muestra un
+    //    toast "Toca para activar audio" manteniendo visible el botón de sonido.
     //  - targetLost  -> pause() (sin resetear currentTime)
-    // El audio empieza silenciado para evitar "audio fantasma" antes de que
-    // el usuario interactúe.
     const videoEls = [];
     let audioToggle = null;
+    let audioToast = null;
     let audioEnabled = false;
     let audioBlocked = false;
+    let audioNeedsTap = false;
+    let audioUserMuted = false;
     let targetVisible = false;
 
     const renderAudioToggle = () => {
@@ -287,6 +290,11 @@ export function PlayerView() {
       audioToggle.innerHTML = `${icon}<span class="player-audio-toggle__label" aria-hidden="true">Audio bloqueado</span>`;
     };
 
+    const renderAudioToast = () => {
+      if (!audioToast) return;
+      audioToast.hidden = !(audioNeedsTap && audioBlocked && !audioEnabled && targetVisible);
+    };
+
     const playSilently = (video) => {
       video.muted = true;
       try {
@@ -295,6 +303,23 @@ export function PlayerView() {
       } catch (error) {
         // noop
       }
+    };
+
+    const blockAudioPlayback = (error) => {
+      if (disposed) return;
+      const notAllowed = Boolean(error && error.name === 'NotAllowedError');
+      // El navegador bloqueó la reproducción con sonido: seguir silenciado.
+      audioEnabled = false;
+      audioBlocked = true;
+      audioNeedsTap = notAllowed;
+      audioUserMuted = false;
+      videoEls.forEach((video) => {
+        video.muted = true;
+        video.defaultMuted = true;
+      });
+      renderAudioToggle();
+      renderAudioToast();
+      if (targetVisible) syncVideoPlayback();
     };
 
     const playVideo = (video) => {
@@ -306,22 +331,27 @@ export function PlayerView() {
         return;
       }
 
+      // Con sonido: el navegador puede permitirlo (autoplay) o rechazarlo
+      // con NotAllowedError; en ese caso se reintenta en silencio.
       video.muted = false;
+      video.defaultMuted = false;
       let playback;
       try {
         playback = video.play();
       } catch (error) {
         playback = Promise.reject(error);
       }
-      Promise.resolve(playback).catch((error) => {
-        if (disposed || !video) return;
+      Promise.resolve(playback).then(() => {
+        if (disposed) return;
+        if (audioEnabled && !audioBlocked) {
+          audioNeedsTap = false;
+          renderAudioToggle();
+          renderAudioToast();
+        }
+      }).catch((error) => {
+        if (disposed) return;
         if (error && error.name === 'AbortError') return;
-        // El navegador bloqueó la reproducción con sonido: seguir silenciado.
-        video.muted = true;
-        audioEnabled = false;
-        audioBlocked = true;
-        renderAudioToggle();
-        playSilently(video);
+        blockAudioPlayback(error);
       });
     };
 
@@ -336,23 +366,44 @@ export function PlayerView() {
     };
 
     const setAudioEnabled = (enabled) => {
-      audioEnabled = Boolean(enabled);
+      const next = Boolean(enabled);
+      audioEnabled = next;
       audioBlocked = false;
-      videoEls.forEach((video) => { video.muted = !audioEnabled; });
+      audioNeedsTap = false;
+      audioUserMuted = !next;
+      videoEls.forEach((video) => {
+        video.muted = !next;
+        video.defaultMuted = !next;
+      });
       renderAudioToggle();
-      if (audioEnabled && targetVisible) syncVideoPlayback();
+      renderAudioToast();
+      if (next && targetVisible) syncVideoPlayback();
     };
 
     // MindAR emite targetFound / targetLost en el ancla mindar-image-target.
     targetRoot.addEventListener('targetFound', () => {
       if (disposed) return;
       targetVisible = true;
+      // Al detectar el target se intenta reproducir con audio. Si el usuario
+      // silenció manualmente los videos, se respeta su decisión.
+      if (!audioUserMuted) {
+        audioEnabled = true;
+        audioBlocked = false;
+        audioNeedsTap = false;
+        videoEls.forEach((video) => {
+          video.muted = false;
+          video.defaultMuted = false;
+        });
+      }
+      renderAudioToggle();
+      renderAudioToast();
       syncVideoPlayback();
     });
 
     targetRoot.addEventListener('targetLost', () => {
       if (disposed) return;
       targetVisible = false;
+      renderAudioToast();
       syncVideoPlayback();
     });
 
@@ -371,9 +422,18 @@ export function PlayerView() {
         event.stopPropagation();
         setAudioEnabled(!audioEnabled);
       });
-      // Botón de altavoz siempre visible; arranca en estado silenciado.
+      // Botón de bocina siempre visible: permite activar/retomar el sonido
+      // cuando el navegador bloquea la reproducción automática.
       renderAudioToggle();
       container.appendChild(audioToggle);
+
+      audioToast = createElement('div', {
+        classNames: ['player-audio-toast'],
+        content: 'Toca para activar audio',
+        attributes: { role: 'status', 'aria-live': 'polite' }
+      });
+      audioToast.hidden = true;
+      container.appendChild(audioToast);
     }
 
     elements.forEach(el => {

@@ -2,7 +2,6 @@ import { createElement } from '@utils/dom';
 import { Button } from '@components/Button';
 import { Modal } from '@components/Modal';
 import { store } from '@core/Store';
-import QRCode from 'qrcode';
 import {
   createProject,
   deleteProject,
@@ -223,21 +222,29 @@ export const openShareModal = (project) => {
 
   document.body.appendChild(modal);
 
-  QRCode.toCanvas(canvas, playerUrl, {
-    width: 220,
-    margin: 1,
-    errorCorrectionLevel: 'M',
-    color: { dark: '#1c1c1c', light: '#fdfdfd' }
-  }).catch(error => {
-    console.error('Error generando el código QR:', error);
-    wrapper.replaceChild(
-      createElement('p', {
-        classNames: ['qr-modal__hint', 'qr-modal__hint--error'],
-        content: 'No se pudo generar el código QR. Copia la URL manualmente.'
-      }),
-      canvas
-    );
-  });
+  // Carga diferida de la librería QR: solo se descarga al abrir este modal.
+  import('qrcode')
+    .then((module) => {
+      if (!canvas.isConnected) return null;
+      const QRCode = module.default || module;
+      return QRCode.toCanvas(canvas, playerUrl, {
+        width: 220,
+        margin: 1,
+        errorCorrectionLevel: 'M',
+        color: { dark: '#1c1c1c', light: '#fdfdfd' }
+      });
+    })
+    .catch(error => {
+      console.error('Error generando el código QR:', error);
+      if (!canvas.isConnected) return;
+      wrapper.replaceChild(
+        createElement('p', {
+          classNames: ['qr-modal__hint', 'qr-modal__hint--error'],
+          content: 'No se pudo generar el código QR. Copia la URL manualmente.'
+        }),
+        canvas
+      );
+    });
 };
 
 // Modal con los últimos 10 escaneos de un proyecto (tabla project_analytics).

@@ -126,20 +126,6 @@ export function saveProject() {
   return saveQueue;
 }
 
-let persistTimer = null;
-
-const persist = () => {
-  // Debounce: evita decenas de escrituras al mover sliders o escribir texto
-  if (persistTimer) clearTimeout(persistTimer);
-
-  persistTimer = setTimeout(() => {
-    persistTimer = null;
-    saveProject().catch(() => {
-      // El error ya se registró en consola dentro de saveProject
-    });
-  }, 400);
-};
-
 /**
  * Guarda brand_name y brand_logo_url del proyecto en Supabase.
  * @returns {Promise<object|null>}
@@ -162,39 +148,16 @@ export function saveProjectBrandingConfig() {
   return saveQueue;
 }
 
-let brandingTimer = null;
-
-const persistBranding = () => {
-  if (brandingTimer) clearTimeout(brandingTimer);
-
-  brandingTimer = setTimeout(() => {
-    brandingTimer = null;
-    saveProjectBrandingConfig().catch(() => {
-      // El error ya se registró en consola dentro de saveProjectBrandingConfig
-    });
-  }, 400);
-};
-
 /**
- * Fuerza el guardado pendiente (por ejemplo, al salir del editor).
+ * Guardado manual del proyecto (botón "💾 Guardar" del Editor).
+ * Persiste la escena y la configuración de marca de forma explícita; ya no
+ * existe guardado automático por debounce.
  * @returns {Promise<object|null>}
  */
-export function flushSave() {
-  const pending = [];
-
-  if (persistTimer) {
-    clearTimeout(persistTimer);
-    persistTimer = null;
-    pending.push(saveProject());
-  }
-
-  if (brandingTimer) {
-    clearTimeout(brandingTimer);
-    brandingTimer = null;
-    pending.push(saveProjectBrandingConfig());
-  }
-
-  return pending.length ? Promise.all(pending) : saveQueue;
+export function saveProjectNow() {
+  return saveProject().then((saved) => (
+    saveProjectBrandingConfig().then(() => saved)
+  ));
 }
 
 export const editorActions = {
@@ -268,7 +231,6 @@ export const editorActions = {
 
     store.set('editorElements', [...elements, newElement]);
     store.set('selectedElementId', newElement.id);
-    persist();
   },
 
   updateElement: (id, updates) => {
@@ -278,7 +240,6 @@ export const editorActions = {
       String(el.id) === key ? { ...el, ...updates } : el
     );
     store.set('editorElements', updatedElements);
-    persist();
   },
 
   selectElement: (id) => {
@@ -291,22 +252,20 @@ export const editorActions = {
 
   /**
    * Nombre de marca mostrado en el Splash Screen del Player.
-   * Se persiste con debounce en projects.brand_name.
+   * Se persiste en projects.brand_name al guardar manualmente el proyecto.
    */
   setBrandName: (name) => {
     const value = typeof name === 'string' ? name : '';
     store.set('brandName', value);
-    persistBranding();
   },
 
   /**
-   * URL pública del logo de marca subido a ar-assets. Se persiste con debounce
-   * en projects.brand_logo_url.
+   * URL pública del logo de marca subido a ar-assets. Se persiste en
+   * projects.brand_logo_url al guardar manualmente el proyecto.
    */
   setBrandLogoUrl: (url) => {
     const value = typeof url === 'string' ? url : '';
     store.set('brandLogoUrl', value);
-    persistBranding();
   },
 
   /**
@@ -402,6 +361,5 @@ export const editorActions = {
 
     store.set('editorElements', elements.filter(el => String(el.id) !== key));
     store.set('selectedElementId', null);
-    persist();
   }
 };

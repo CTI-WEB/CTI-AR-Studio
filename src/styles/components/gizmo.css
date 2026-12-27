@@ -195,6 +195,8 @@
 .editor-fab-group,
 .editor-fab.btn.editor-fab--add,
 .editor-fab.btn.editor-fab--list,
+.editor-fab.btn.editor-fab--camera-lock,
+.editor-fab-properties,
 .editor-fab-backdrop,
 .editor-add-menu {
   display: none;
@@ -230,6 +232,75 @@
     bottom: 0.75rem;
     z-index: 12;
     display: inline-flex;
+  }
+
+  /* Bloqueo manual de cámara (🔒): arriba a la derecha, bajo el FAB "+" */
+  .view--editor .editor-fab--camera-lock.btn {
+    position: absolute;
+    top: 4.75rem;
+    right: 0.75rem;
+    z-index: 12;
+    display: inline-flex;
+    font-size: 1.25rem;
+    line-height: 1;
+  }
+
+  .view--editor .editor-fab--camera-lock.btn.is-temporary {
+    border-color: rgba(251, 191, 36, 0.85);
+    color: #fde68a;
+    box-shadow:
+      0 0 0 2px rgba(251, 191, 36, 0.18),
+      var(--canvas-glass-shadow);
+  }
+
+  /* Botón colapsable "⚙️ Propiedades": arriba a la izquierda, bajo la toolbar */
+  .view--editor .editor-fab-properties.btn {
+    position: absolute;
+    top: 4.6rem;
+    left: 0.75rem;
+    z-index: 12;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 0.3rem;
+    min-height: 40px;
+    padding: 0.45rem 0.85rem;
+    background: var(--canvas-glass-bg);
+    -webkit-backdrop-filter: blur(14px) saturate(140%);
+    backdrop-filter: blur(14px) saturate(140%);
+    border: 1px solid var(--canvas-glass-border);
+    border-radius: var(--radius-full);
+    box-shadow:
+      var(--canvas-glass-shadow),
+      inset 0 1px 0 rgba(255, 255, 255, 0.18),
+      inset 0 -2px 6px rgba(0, 0, 0, 0.28);
+    color: var(--canvas-text);
+    font-size: var(--font-size-xs);
+    font-weight: var(--font-weight-semibold);
+    line-height: 1.1;
+    white-space: nowrap;
+    touch-action: manipulation;
+    -webkit-tap-highlight-color: transparent;
+    transition: transform 0.15s ease, background-color 0.15s ease,
+      border-color 0.15s ease, color 0.15s ease, box-shadow 0.15s ease;
+  }
+
+  .view--editor .editor-fab-properties.btn:hover:not(:disabled) {
+    border-color: var(--color-primary);
+    color: #ffffff;
+  }
+
+  .view--editor .editor-fab-properties.btn:active:not(:disabled) {
+    transform: scale(0.96);
+  }
+
+  .view--editor .editor-fab-properties.btn.is-active {
+    background: linear-gradient(135deg, var(--color-primary), var(--color-secondary));
+    border-color: transparent;
+    color: var(--color-on-primary);
+    box-shadow:
+      0 10px 24px -10px var(--accent-border),
+      inset 0 1px 0 rgba(255, 255, 255, 0.28);
   }
 
   .view--editor .editor-fab-backdrop {

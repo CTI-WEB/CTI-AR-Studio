@@ -1,5 +1,3 @@
-import lottie from 'lottie-web/build/player/esm/lottie_canvas.min.js';
-
 /**
  * Componente A-Frame `cti-lottie`:
  * renderiza una animación Lottie (.json) con lottie-web (renderer canvas) en
@@ -8,11 +6,33 @@ import lottie from 'lottie-web/build/player/esm/lottie_canvas.min.js';
  *
  * Equivale a aframe-lottie-component (no publicado en npm) pero adaptado a
  * A-Frame 1.6 / Three r164 y con limpieza completa de recursos.
+ *
+ * Carga diferida: lottie-web (pesado) se importa dinámicamente la primera vez
+ * que aparece un elemento Lottie, para no bloquear el arranque de la app.
  */
 
 const COMPONENT_NAME = 'cti-lottie';
 export const LOTTIE_HOST_CLASS = 'cti-lottie-host';
 const TEXTURE_SIZE = 512;
+
+let lottieModule = null;
+let lottieModulePromise = null;
+
+const loadLottie = () => {
+  if (lottieModule) return Promise.resolve(lottieModule);
+  if (!lottieModulePromise) {
+    lottieModulePromise = import('lottie-web/build/player/esm/lottie_canvas.min.js')
+      .then((module) => {
+        lottieModule = module && module.default ? module.default : module;
+        return lottieModule;
+      })
+      .catch((error) => {
+        lottieModulePromise = null;
+        throw error;
+      });
+  }
+  return lottieModulePromise;
+};
 
 const componentDefinition = {
   schema: {
@@ -29,6 +49,7 @@ const componentDefinition = {
     this.geometry = null;
     this.mesh = null;
     this.currentSig = '';
+    this.loadToken = 0;
     this.onEnterFrame = this.onEnterFrame.bind(this);
     this.onDataReady = this.onDataReady.bind(this);
     this.onDataFailed = this.onDataFailed.bind(this);
@@ -49,6 +70,23 @@ const componentDefinition = {
   },
 
   setup(src, width, height) {
+    const token = (this.loadToken || 0) + 1;
+    this.loadToken = token;
+
+    loadLottie()
+      .then((lottie) => {
+        // El elemento pudo actualizarse/eliminarse mientras cargaba el chunk.
+        if (token !== this.loadToken) return;
+        if (!this.el || (typeof this.el.isConnected === 'boolean' && !this.el.isConnected)) return;
+        this.createAnimation(lottie, src, width, height);
+      })
+      .catch((error) => {
+        if (token !== this.loadToken) return;
+        console.warn('[CTI-AR] cti-lottie: no se pudo cargar lottie-web:', error);
+      });
+  },
+
+  createAnimation(lottie, src, width, height) {
     const THREE = window.THREE;
     if (!THREE) {
       console.warn('[CTI-AR] cti-lottie: THREE no está disponible; Lottie omitido.');
@@ -165,6 +203,9 @@ const componentDefinition = {
   },
 
   teardown() {
+    // Invalida cualquier carga diferida de lottie-web aún pendiente.
+    this.loadToken = (this.loadToken || 0) + 1;
+
     if (this.animation) {
       try { this.animation.removeEventListener('DOMLoaded', this.onDataReady); } catch (error) { /* noop */ }
       try { this.animation.removeEventListener('enterFrame', this.onEnterFrame); } catch (error) { /* noop */ }

@@ -56,7 +56,8 @@ const createMaskIcon = (pathData) => {
 
 export function ElementInspector() {
   const container = createElement('div', {
-    classNames: ['inspector-panel']
+    classNames: ['inspector-panel'],
+    attributes: { id: 'editor-inspector-panel' }
   });
 
   container.appendChild(createElement('h3', {
@@ -152,139 +153,6 @@ export function ElementInspector() {
   referenceOpacityHeader.append(referenceOpacityLabel, referenceOpacityValue);
   referenceOpacityField.append(referenceOpacityHeader, referenceOpacityInput);
   container.append(referenceRow, referenceOpacityField, referenceHint);
-
-  // Configuración general del proyecto: marca visible en el Splash del Player.
-  const generalSection = createElement('div', {
-    classNames: ['inspector-section', 'inspector-general'],
-    attributes: { id: 'inspector-general' }
-  });
-  generalSection.appendChild(createElement('div', {
-    classNames: ['inspector-section__title'],
-    content: 'Configuración General'
-  }));
-
-  const brandNameField = createElement('div', { classNames: ['inspector-field'] });
-  brandNameField.appendChild(createElement('label', {
-    attributes: { for: 'project-brand-name' },
-    content: 'Nombre de Marca'
-  }));
-  const brandNameInput = createElement('input', {
-    attributes: {
-      id: 'project-brand-name',
-      type: 'text',
-      value: store.get('brandName') || '',
-      placeholder: 'CTI AR Studio',
-      maxlength: '80',
-      autocomplete: 'off'
-    }
-  });
-  brandNameInput.addEventListener('input', () => {
-    editorActions.setBrandName(brandNameInput.value);
-  });
-  brandNameField.appendChild(brandNameInput);
-  generalSection.appendChild(brandNameField);
-
-  const brandLogoField = createElement('div', {
-    classNames: ['inspector-field', 'inspector-brand-field']
-  });
-  brandLogoField.appendChild(createElement('label', {
-    attributes: { for: 'project-brand-logo' },
-    content: 'Logo de Marca'
-  }));
-
-  const brandLogoPreviewWrap = createElement('div', {
-    classNames: ['inspector-brand-preview']
-  });
-  const brandLogoPreview = createElement('img', {
-    classNames: ['inspector-brand-logo'],
-    attributes: { alt: 'Vista previa del logo de marca' }
-  });
-  brandLogoPreviewWrap.appendChild(brandLogoPreview);
-
-  const syncBrandLogo = (value) => {
-    const url = typeof value === 'string' ? value.trim() : '';
-    if (url) {
-      brandLogoPreview.src = url;
-      brandLogoPreviewWrap.hidden = false;
-      brandLogoPreview.hidden = false;
-    } else {
-      brandLogoPreview.removeAttribute('src');
-      brandLogoPreviewWrap.hidden = true;
-      brandLogoPreview.hidden = true;
-    }
-  };
-  brandLogoPreview.addEventListener('error', () => {
-    brandLogoPreviewWrap.hidden = true;
-  });
-  syncBrandLogo(store.get('brandLogoUrl'));
-
-  const brandLogoInput = createElement('input', {
-    classNames: ['inspector-file'],
-    attributes: {
-      id: 'project-brand-logo',
-      type: 'file',
-      accept: 'image/png,image/jpeg,image/webp,image/gif,image/svg+xml,image/avif'
-    }
-  });
-  const brandUploadBtn = Button({
-    variant: 'primary',
-    size: 'sm',
-    label: 'Subir logo',
-    className: 'inspector-button inspector-brand-upload',
-    onClick: () => brandLogoInput.click()
-  });
-  const brandUploadStatus = createElement('p', {
-    classNames: ['inspector-hint'],
-    content: 'PNG, JPG, WebP o SVG. Se muestra en la pantalla de bienvenida del Player.'
-  });
-
-  brandLogoInput.addEventListener('change', async () => {
-    const file = brandLogoInput.files && brandLogoInput.files[0];
-    if (!file) return;
-
-    const isImage = String(file.type || '').toLowerCase().startsWith('image/')
-      || /\.(png|jpe?g|gif|webp|avif|svg)$/i.test(file.name);
-    if (!isImage) {
-      brandUploadStatus.textContent = 'Selecciona un archivo de imagen (PNG, JPG, WebP, GIF, AVIF o SVG).';
-      brandLogoInput.value = '';
-      return;
-    }
-
-    const projectId = store.get('currentProjectId') || getProjectIdFromUrl();
-    if (!projectId) {
-      window.alert('Abre un proyecto desde el Dashboard para poder subir el logo de marca.');
-      brandLogoInput.value = '';
-      return;
-    }
-
-    const originalLabel = brandUploadBtn.textContent;
-    brandUploadBtn.disabled = true;
-    brandUploadBtn.textContent = 'Subiendo...';
-    brandUploadStatus.textContent = `Subiendo ${file.name}...`;
-
-    try {
-      const url = await uploadAssetFile(file, projectId);
-      editorActions.setBrandLogoUrl(url);
-      syncBrandLogo(url);
-      brandUploadStatus.textContent = 'Logo subido y guardado. Se verá en el Splash del Player.';
-    } catch (error) {
-      console.error('Error subiendo el logo de marca:', error);
-      const detail = error && error.message ? ` (${error.message})` : '';
-      brandUploadStatus.textContent = `No se pudo subir el logo${detail}. Revisa Supabase → Storage.`;
-      window.alert(
-        `No se pudo subir el logo${detail}.\n\n` +
-        'Comprueba en Supabase → Storage que exista el bucket "ar-assets" y sus políticas.'
-      );
-    } finally {
-      brandUploadBtn.disabled = false;
-      brandUploadBtn.textContent = originalLabel;
-      brandLogoInput.value = '';
-    }
-  });
-
-  brandLogoField.append(brandLogoPreviewWrap, brandUploadBtn, brandLogoInput, brandUploadStatus);
-  generalSection.appendChild(brandLogoField);
-  container.appendChild(generalSection);
 
   const contentDiv = createElement('div', {
     attributes: { id: 'inspector-content' }
@@ -1573,14 +1441,6 @@ export function ElementInspector() {
       const opacity = clampTargetReferenceOpacity(value);
       referenceOpacityInput.value = String(opacity);
       referenceOpacityValue.textContent = formatOpacity(opacity);
-    }),
-    store.subscribe('brandName', (value) => {
-      if (document.activeElement !== brandNameInput) {
-        brandNameInput.value = typeof value === 'string' ? value : '';
-      }
-    }),
-    store.subscribe('brandLogoUrl', (value) => {
-      syncBrandLogo(value);
     })
   ];
 

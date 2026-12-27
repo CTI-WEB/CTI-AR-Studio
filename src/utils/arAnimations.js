@@ -5,11 +5,28 @@ import {
   buildNativeAnimationAttribute
 } from './animationConfig';
 import { ensureLottieComponent } from './aframeLottie';
-import {
-  ensureModelAnimationComponent,
-  applyModelAnimation,
-  MODEL_ANIM_COMPONENT
-} from './aframeModelAnimation';
+
+// El componente de animación de modelos 3D se carga de forma diferida: solo
+// se descarga su chunk cuando hay un modelo que animar.
+const MODEL_ANIM_COMPONENT = 'cti-gltf-anim';
+let modelAnimationModule = null;
+let modelAnimationModulePromise = null;
+
+const loadModelAnimationModule = () => {
+  if (modelAnimationModule) return Promise.resolve(modelAnimationModule);
+  if (!modelAnimationModulePromise) {
+    modelAnimationModulePromise = import('./aframeModelAnimation')
+      .then((module) => {
+        modelAnimationModule = module;
+        return module;
+      })
+      .catch((error) => {
+        modelAnimationModulePromise = null;
+        throw error;
+      });
+  }
+  return modelAnimationModulePromise;
+};
 
 /**
  * Animaciones de escena A-Frame (CSS + nativas + Lottie).
@@ -192,16 +209,28 @@ const ensureCssAnimComponent = () => {
 };
 
 /**
- * Registra los componentes de animación (CSS y Lottie) una sola vez.
+ * Registra los componentes de animación ligeros (CSS y Lottie) una sola vez.
  */
 export function ensureAnimationComponents() {
   ensureCssAnimComponent();
   ensureLottieComponent();
-  ensureModelAnimationComponent();
   return true;
 }
 
 ensureAnimationComponents();
+
+/**
+ * Carga y registra de forma diferida el componente `cti-gltf-anim`.
+ * @returns {Promise<boolean>}
+ */
+export function ensureModelAnimationComponent() {
+  return loadModelAnimationModule()
+    .then((module) => module.ensureModelAnimationComponent())
+    .catch((error) => {
+      console.warn('[CTI-AR] No se pudo cargar el componente de animación de modelos 3D:', error);
+      return false;
+    });
+}
 
 /**
  * Construye la jerarquía de capas de animación dentro de `root`.
@@ -328,4 +357,34 @@ export function cleanupAnimationTree(root) {
   });
 }
 
-export { applyModelAnimation };
+/**
+ * Activa o pausa las animaciones embebidas de un modelo 3D. El módulo
+ * `cti-gltf-anim` se descarga de forma diferida la primera vez que se usa.
+ *
+ * @param {HTMLElement} entity Entidad visual del modelo (a-gltf-model)
+ * @param {boolean} enabled
+ */
+export function applyModelAnimation(entity, enabled) {
+  if (!entity) return;
+
+  const active = Boolean(enabled);
+  entity.__ctiModelAnimActive = active;
+
+  const applyWithModule = (module) => {
+    // El estado o la entidad pudieron cambiar mientras cargaba el chunk.
+    if (entity.__ctiModelAnimActive !== active) return;
+    if (!entity.isConnected) return;
+    module.applyModelAnimation(entity, active);
+  };
+
+  if (modelAnimationModule) {
+    applyWithModule(modelAnimationModule);
+    return;
+  }
+
+  loadModelAnimationModule()
+    .then(applyWithModule)
+    .catch((error) => {
+      console.warn('[CTI-AR] No se pudo cargar el componente de animación de modelos 3D:', error);
+    });
+}
