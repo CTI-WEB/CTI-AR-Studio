@@ -296,6 +296,7 @@ export function EditorView() {
       color: '#ffffff',
       opacity: getTargetReferenceOpacity(),
       transparent: true,
+      alphaTest: 0.5,
       side: 'double'
     });
     setRefVisible(targetRefPlaceholder, false);
@@ -1627,6 +1628,14 @@ export function EditorView() {
       const assetId = `asset-${id}`;
       let asset = assetsRoot.querySelector(`#${assetId}`);
       let srcChanged = false;
+
+      // Transparencias: cualquier imagen (PNG/WebP con canal alfa) se pinta
+      // con material transparente y alphaTest para evitar fondos blancos o
+      // negros y halos en los bordes.
+      if (!isVideo && entity.__editorProps.imageMaterial !== true) {
+        visual.setAttribute('material', 'transparent: true; alphaTest: 0.5');
+        entity.__editorProps.imageMaterial = true;
+      }
 
       // Crear dinámicamente el <video> o <img> nativo dentro de <a-assets>
       if (!asset) {

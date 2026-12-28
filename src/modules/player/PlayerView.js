@@ -42,6 +42,47 @@ const getPlayerPixelRatio = () => {
   return Math.min(dpr, cap);
 };
 
+// Imágenes con canal alfa (PNG/WebP) que reciben ajustes específicos de
+// textura y material. Los videos nunca pasan por esta configuración.
+const TRANSPARENT_IMAGE_PATTERN = /\.(png|webp)(?:[?#]|$)/i;
+const isTransparentImageSource = (src) => TRANSPARENT_IMAGE_PATTERN.test(String(src || '').trim());
+
+// Material de imágenes: transparencia con alphaTest y mezcla normal explícita
+// (nunca AdditiveBlending ni MultiplyBlending).
+const IMAGE_MATERIAL_ATTRIBUTE = 'transparent: true; alphaTest: 0.5; blending: NormalBlending';
+
+/**
+ * Ajusta el material y la textura ya creados por A-Frame para una imagen
+ * PNG/WebP:
+ *  - material.transparent + alphaTest 0.5 y NormalBlending,
+ *  - textura sin mipmaps (evita halos/ondas borrosas en los bordes alfa),
+ *  - filtro lineal y formato RGBA explícito.
+ */
+const configureTransparentImage = (entity, textureFromEvent) => {
+  if (!entity) return;
+  const THREE = window.THREE;
+  if (!THREE) return;
+
+  const materialComponent = entity.components && entity.components.material;
+  const material = materialComponent && materialComponent.material;
+
+  if (material) {
+    material.transparent = true;
+    material.alphaTest = 0.5;
+    material.blending = THREE.NormalBlending;
+    material.needsUpdate = true;
+  }
+
+  const texture = textureFromEvent || (material && material.map);
+  if (!texture) return;
+
+  texture.generateMipmaps = false;
+  texture.minFilter = THREE.LinearFilter;
+  texture.magFilter = THREE.LinearFilter;
+  texture.format = THREE.RGBAFormat;
+  texture.needsUpdate = true;
+};
+
 export function PlayerView() {
   const container = createElement('div', {
     classNames: ['player-view'],
@@ -64,6 +105,7 @@ export function PlayerView() {
   let splashTimer = null;
   let restoreCameraConstraints = () => {};
   let removePixelRatioCap = () => {};
+  let removeMobileFpsLimit = () => {};
 
   /**
    * Libera cámara, stream, render y contenedor al salir del Player.
@@ -89,6 +131,10 @@ export function PlayerView() {
     // Quitar listeners de resize/orientación del límite de pixel ratio.
     removePixelRatioCap();
     removePixelRatioCap = () => {};
+
+    // Detener el bucle limitado a 30 fps en móvil antes de destruir el renderer.
+    removeMobileFpsLimit();
+    removeMobileFpsLimit = () => {};
 
     const sceneToTearDown = sceneEl;
     sceneEl = null;
@@ -192,6 +238,12 @@ export function PlayerView() {
   const buildScene = (sceneData, targetSrc = DEFAULT_TARGET_SRC) => {
     if (disposed) return;
 
+    // En móvil se aplican optimizaciones específicas: sombras desactivadas en
+    // todos los elementos y render limitado a 30 fps.
+    const mobileDevice = isMobileDevice();
+    // Valor exacto exigido para el atributo shadow de los elementos en móvil.
+    const NO_SHADOW_ATTRIBUTE = 'receive: false; cast: false';
+
     // En móviles, pedir 640×480 a la cámara antes de que autoStart la encienda
     // (MindAR no expone constraints de resolución propios).
     // insertAdjacentHTML conserva el Splash y el estado que ya viven en el
@@ -239,6 +291,58 @@ export function PlayerView() {
       window.removeEventListener('orientationchange', applyPixelRatioCap);
     };
 
+    // Límite de 30 fps en móvil: se envuelve el bucle de render de A-Frame
+    // (scene.render) para saltar frames cuando aún no han pasado ~33.3 ms.
+    // Así se reduce el trabajo de GPU y el consumo de batería.
+    if (mobileDevice) {
+      const MOBILE_FRAME_INTERVAL_MS = 1000 / 30;
+      let mobileFpsInstalled = false;
+      let lastRenderTime = null;
+
+      const installMobileFpsLimit = () => {
+        // Se reinstala siempre: A-Frame vuelve a llamar a setAnimationLoop con
+        // su propio render al cargar la escena (justo antes de renderstart),
+        // así que el último registro debe ser el bucle limitado.
+        if (disposed || !sceneEl || !sceneEl.renderer) return;
+        const renderer = sceneEl.renderer;
+        const originalRender = typeof sceneEl.render === 'function'
+          ? sceneEl.render.bind(sceneEl)
+          : null;
+        if (!originalRender || typeof renderer.setAnimationLoop !== 'function') return;
+
+        const throttledRender = (time, xrFrame) => {
+          if (disposed) return;
+          const now = typeof time === 'number' ? time : performance.now();
+          if (lastRenderTime !== null && now - lastRenderTime < MOBILE_FRAME_INTERVAL_MS - 0.5) {
+            return;
+          }
+          lastRenderTime = now;
+          originalRender(time, xrFrame);
+        };
+
+        renderer.setAnimationLoop(throttledRender);
+        renderer.__ctiFpsLimit = 30;
+        sceneEl.__ctiFpsLimit = 30;
+        mobileFpsInstalled = true;
+      };
+
+      scene.addEventListener('renderstart', installMobileFpsLimit, { once: true });
+      scene.addEventListener('loaded', installMobileFpsLimit, { once: true });
+      installMobileFpsLimit();
+
+      removeMobileFpsLimit = () => {
+        if (!mobileFpsInstalled) return;
+        mobileFpsInstalled = false;
+        try {
+          if (sceneEl && sceneEl.renderer && typeof sceneEl.renderer.setAnimationLoop === 'function') {
+            sceneEl.renderer.setAnimationLoop(null);
+          }
+        } catch (error) {
+          // El renderer ya pudo ser liberado
+        }
+      };
+    }
+
     // Neutralizar el resize de MindAR antes de que autoStart arranque la cámara
     const mindarSystem = scene.systems && scene.systems['mindar-image-system'];
     guardMindarResize(mindarSystem);
@@ -255,12 +359,15 @@ export function PlayerView() {
 
     const elements = Array.isArray(sceneData) ? sceneData : [];
 
-    // Videos del Player: se precargan (preload="auto") pero NO se reproducen
-    // al cargar. Solo avanzan cuando MindAR detecta el target:
-    //  - targetFound -> intenta play() con audio (muted = false). Si el
-    //    navegador lo bloquea (NotAllowedError), cae a silencio y muestra un
-    //    toast "Toca para activar audio" manteniendo visible el botón de sonido.
-    //  - targetLost  -> pause() (sin resetear currentTime)
+    // Videos del Player (precarga inteligente):
+    //  - Por defecto preload="metadata": no descargan el video completo hasta
+    //    que su target es visible.
+    //  - targetFound -> cambia a preload="auto", restaura la fuente si estaba
+    //    liberada e intenta play() con audio (muted = false) solo para los
+    //    videos de ese target. Si el navegador bloquea el audio (NotAllowedError),
+    //    cae a silencio y muestra el toast "Toca para activar audio".
+    //  - targetLost  -> pause() y libera la memoria del video (quita src y
+    //    llama a load()); la fuente se restaura al volver a detectar el target.
     const videoEls = [];
     let audioToggle = null;
     let audioToast = null;
@@ -269,6 +376,7 @@ export function PlayerView() {
     let audioNeedsTap = false;
     let audioUserMuted = false;
     let targetVisible = false;
+    let visibleTargetEl = null;
 
     const renderAudioToggle = () => {
       if (!audioToggle) return;
@@ -323,9 +431,47 @@ export function PlayerView() {
       if (targetVisible) syncVideoPlayback();
     };
 
+    // Cambia el video a precarga completa y restaura la fuente si se liberó
+    // al perder el target. Solo se invoca para los videos del target visible.
+    const prepareVideoForTarget = (video) => {
+      if (!video) return;
+      const source = video.__ctiAssetSrc || '';
+      video.preload = 'auto';
+      video.setAttribute('preload', 'auto');
+
+      const wasReleased = Boolean(video.__ctiReleased);
+      if (wasReleased) {
+        video.__ctiReleased = false;
+        if (source && video.getAttribute('src') !== source) {
+          video.setAttribute('src', source);
+        }
+      }
+
+      if (wasReleased || video.readyState < 2) {
+        try { video.load(); } catch (error) { /* noop */ }
+      }
+    };
+
+    // Libera la memoria del video al perder el target: pausa, quita la fuente
+    // y reinicia el elemento para que el navegador descargue el buffer.
+    const releaseVideoMemory = (video) => {
+      if (!video) return;
+      try { video.pause(); } catch (error) { /* noop */ }
+      video.preload = 'metadata';
+      video.setAttribute('preload', 'metadata');
+      if (!video.__ctiReleased) {
+        video.__ctiReleased = true;
+        try {
+          video.removeAttribute('src');
+          video.load();
+        } catch (error) { /* noop */ }
+      }
+    };
+
     const playVideo = (video) => {
       if (disposed || !video || !targetVisible) return;
-      if (video.readyState < 2) return; // esperará a loadeddata
+      if (video.__ctiReleased) return;
+      if (video.readyState < 2) return; // esperará a loadeddata/canplay
 
       if (!audioEnabled) {
         playSilently(video);
@@ -358,6 +504,9 @@ export function PlayerView() {
 
     const syncVideoPlayback = () => {
       videoEls.forEach((video) => {
+        // Solo se actúa sobre los videos del target visible (si su ancla aún
+        // no está asociada, se considera del target actual).
+        if (visibleTargetEl && video.__ctiTargetRoot && video.__ctiTargetRoot !== visibleTargetEl) return;
         if (targetVisible) {
           playVideo(video);
         } else {
@@ -382,9 +531,19 @@ export function PlayerView() {
     };
 
     // MindAR emite targetFound / targetLost en el ancla mindar-image-target.
-    targetRoot.addEventListener('targetFound', () => {
+    // Solo se activan los videos asociados a ese target (en este Player hay
+    // un único target, pero cada video guarda su ancla de origen).
+    targetRoot.addEventListener('targetFound', (event) => {
       if (disposed) return;
       targetVisible = true;
+      const targetEl = (event && event.currentTarget) || targetRoot;
+      visibleTargetEl = targetEl;
+
+      videoEls.forEach((video) => {
+        if (video.__ctiTargetRoot && video.__ctiTargetRoot !== targetEl) return;
+        prepareVideoForTarget(video);
+      });
+
       // Al detectar el target se intenta reproducir con audio. Si el usuario
       // silenció manualmente los videos, se respeta su decisión.
       if (!audioUserMuted) {
@@ -401,11 +560,18 @@ export function PlayerView() {
       syncVideoPlayback();
     });
 
-    targetRoot.addEventListener('targetLost', () => {
+    targetRoot.addEventListener('targetLost', (event) => {
       if (disposed) return;
       targetVisible = false;
+      const targetEl = (event && event.currentTarget) || targetRoot;
+      if (visibleTargetEl === targetEl) visibleTargetEl = null;
+
+      videoEls.forEach((video) => {
+        if (video.__ctiTargetRoot && video.__ctiTargetRoot !== targetEl) return;
+        releaseVideoMemory(video);
+      });
+
       renderAudioToast();
-      syncVideoPlayback();
     });
 
     if (elements.some((el) => el && el.type === 'video')) {
@@ -455,6 +621,15 @@ export function PlayerView() {
       visual.classList.add('cti-visual');
       const parts = createAnimationRig(entity, visual);
 
+      // Móvil: desactivar sombras dinámicas en todas las capas del elemento.
+      if (mobileDevice) {
+        [entity, parts.nativeLayer, parts.cssLayer, visual].forEach((node) => {
+          if (node && typeof node.setAttribute === 'function') {
+            node.setAttribute('shadow', NO_SHADOW_ATTRIBUTE);
+          }
+        });
+      }
+
       // En el Player las animaciones CSS y nativas siempre están activas
       applyNativeAnimation(parts.nativeLayer, el.animation, true);
       applyCssEffect(entity, parts.cssLayer, el.cssEffect, true);
@@ -485,10 +660,18 @@ export function PlayerView() {
           applyModelAnimation(visual, el.playAnimations !== false);
         }
       } else if (el.type === 'image' || el.type === 'video') {
+        const isImage = el.type === 'image';
+        const isTransparentImage = isImage && isTransparentImageSource(el.src);
         const assetId = `player-asset-${el.id}`;
         const asset = document.createElement(el.type === 'video' ? 'video' : 'img');
 
         asset.id = assetId;
+
+        // Transparencias (solo imágenes): material transparente con alphaTest
+        // y NormalBlending explícito. Los videos conservan su material normal.
+        if (isImage) {
+          visual.setAttribute('material', IMAGE_MATERIAL_ATTRIBUTE);
+        }
 
         // CORS antes de src: necesario para usar el recurso como textura WebGL
         asset.setAttribute('crossorigin', 'anonymous');
@@ -498,13 +681,37 @@ export function PlayerView() {
           asset.setAttribute('loop', '');
           asset.setAttribute('playsinline', '');
           asset.setAttribute('webkit-playsinline', '');
-          asset.setAttribute('preload', 'auto');
+          // Precarga mínima por defecto; solo el target visible pide "auto".
+          asset.setAttribute('preload', 'metadata');
+          asset.preload = 'metadata';
           // Silenciado y pausado desde el inicio: sin autoplay ni audio fantasma.
           asset.setAttribute('muted', '');
           asset.muted = true;
           asset.defaultMuted = true;
           asset.playsInline = true;
+          asset.__ctiAssetSrc = el.src;
+          asset.__ctiTargetRoot = targetRoot;
+          asset.__ctiReleased = false;
           videoEls.push(asset);
+
+          // Reproducción cuando el target está visible y el video ya tiene
+          // datos (tras preload="auto" o al restaurar la fuente liberada).
+          const playWhenReady = () => {
+            if (disposed || asset.__ctiReleased || !targetVisible) return;
+            playVideo(asset);
+          };
+          asset.addEventListener('loadeddata', playWhenReady);
+          asset.addEventListener('canplay', playWhenReady);
+        }
+
+        // PNG/WebP: en cuanto A-Frame crea la textura de la imagen se aplican
+        // los ajustes de textura (sin mipmaps, filtro lineal, RGBA) y material.
+        if (isTransparentImage) {
+          visual.addEventListener('materialtextureloaded', (event) => {
+            if (disposed) return;
+            const texture = event && event.detail && event.detail.texture;
+            configureTransparentImage(visual, texture);
+          });
         }
 
         asset.setAttribute('src', el.src);
@@ -523,8 +730,14 @@ export function PlayerView() {
 
           applyMediaTextureTransform(visual, el, asset);
 
+          // Si la textura ya estaba disponible, aplicar los ajustes PNG/WebP
+          // sin esperar al evento materialtextureloaded.
+          if (isTransparentImage) {
+            configureTransparentImage(visual);
+          }
+
           // La reproducción la gobierna el estado del target (targetFound/targetLost).
-          if (el.type === 'video') syncVideoPlayback();
+          if (el.type === 'video' && targetVisible && !asset.__ctiReleased) syncVideoPlayback();
         };
 
         const isVideo = el.type === 'video';
