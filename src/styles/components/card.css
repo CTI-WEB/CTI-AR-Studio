@@ -22,7 +22,8 @@
   grid-template-areas:
     "welcome"
     "usage"
-    "projects";
+    "projects"
+    "templates";
   gap: var(--space-6);
   min-width: 0;
 }
@@ -52,6 +53,25 @@
 }
 
 .dashboard-projects .grid--cards {
+  margin-top: var(--space-5);
+}
+
+.dashboard-import-input {
+  display: none;
+}
+
+.dashboard > .dashboard-templates {
+  grid-area: templates;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.dashboard-templates .projects-section__header {
+  margin-top: var(--space-2);
+}
+
+.dashboard-templates .grid--cards {
   margin-top: var(--space-5);
 }
 
@@ -93,7 +113,21 @@
   min-width: 0;
 }
 
+.card--template {
+  border-color: var(--accent-border);
+}
+
+.card__heading {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
 .card__title {
+  flex: 1 1 auto;
+  min-width: 0;
   font-size: var(--font-size-lg);
   font-weight: var(--font-weight-semibold);
   color: var(--text-primary);
@@ -101,6 +135,24 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.card__badge {
+  display: inline-flex;
+  align-items: center;
+  flex: 0 0 auto;
+  padding: var(--space-1) var(--space-2);
+  border-radius: var(--radius-full);
+  font-size: var(--font-size-xs);
+  font-weight: var(--font-weight-semibold);
+  line-height: 1.2;
+  white-space: nowrap;
+}
+
+.card__badge--template {
+  background: var(--accent-soft);
+  border: 1px solid var(--accent-border);
+  color: var(--color-primary-text);
 }
 
 .card__meta {
@@ -393,7 +445,8 @@
     grid-template-areas:
       "welcome"
       "usage"
-      "projects";
+      "projects"
+      "templates";
     gap: var(--space-4);
   }
 
@@ -482,6 +535,21 @@
 
   .dashboard-projects .grid--cards {
     margin-top: var(--space-4);
+  }
+
+  .dashboard-templates .projects-section__header {
+    margin-top: var(--space-2);
+    flex-direction: column;
+    align-items: flex-start;
+    gap: var(--space-2);
+  }
+
+  .dashboard-templates .grid--cards {
+    margin-top: var(--space-4);
+  }
+
+  .card__badge {
+    font-size: 0.7rem;
   }
 
   .projects-section__title {

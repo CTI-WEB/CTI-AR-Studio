@@ -48,6 +48,58 @@
   white-space: nowrap;
 }
 
+.usage-monitor__actions {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.usage-monitor__refresh {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 2rem;
+  height: 2rem;
+  padding: 0;
+  border: 1px solid var(--glass-border);
+  border-radius: var(--radius-full);
+  background: var(--glass-bg-soft);
+  color: var(--text-secondary);
+  font-size: 0.95rem;
+  line-height: 1;
+  cursor: pointer;
+  transition: background-color 0.2s ease, border-color 0.2s ease, transform 0.2s ease;
+}
+
+.usage-monitor__refresh:hover:not(:disabled) {
+  background: var(--accent-soft);
+  border-color: var(--accent-border);
+  color: var(--color-primary-text);
+}
+
+.usage-monitor__refresh:disabled {
+  cursor: progress;
+  opacity: 0.75;
+}
+
+.usage-monitor__refresh.is-refreshing {
+  animation: cti-usage-spin 0.8s linear infinite;
+}
+
+@keyframes cti-usage-spin {
+  from { transform: rotate(0deg); }
+  to { transform: rotate(360deg); }
+}
+
+@keyframes cti-usage-card-refresh {
+  0% { opacity: 0.65; transform: translateY(2px); }
+  100% { opacity: 1; transform: translateY(0); }
+}
+
+.usage-card.is-refreshing {
+  animation: cti-usage-card-refresh 0.45s ease-out;
+}
+
 .usage-monitor__grid {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));

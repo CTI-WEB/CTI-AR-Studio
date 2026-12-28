@@ -39,6 +39,30 @@ body {
   color: var(--color-on-primary);
 }
 
+/* Toast global de notificaciones (p. ej. proyecto eliminado) */
+.app-toast {
+  position: fixed;
+  right: 1.5rem;
+  bottom: 1.5rem;
+  z-index: 9999;
+  max-width: min(92vw, 420px);
+  padding: 0.85rem 1.25rem;
+  border-radius: var(--radius-lg, 14px);
+  background: var(--surface-glass-strong, var(--bg-secondary));
+  border: 1px solid var(--border-primary, var(--border-subtle, rgba(255, 255, 255, 0.14)));
+  box-shadow: var(--shadow-lg, 0 18px 40px rgba(0, 0, 0, 0.28));
+  color: var(--text-primary);
+  font-size: var(--font-size-sm, 0.9rem);
+  font-weight: 600;
+  line-height: 1.35;
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+}
+
+.app-toast[hidden] {
+  display: none;
+}
+
 :where(button, a, input, select, textarea, [tabindex]):focus-visible {
   outline: 2px solid var(--focus-ring);
   outline-offset: 2px;

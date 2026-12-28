@@ -472,6 +472,17 @@
   box-shadow: none;
 }
 
+/* Efectos CSS y opacidad de textos */
+.inspector-effect-select,
+.inspector-animation-type {
+  font-weight: 600;
+}
+
+.inspector-text-opacity {
+  width: 100%;
+  margin: 0;
+}
+
 .inspector-checkbox {
   display: flex;
   align-items: center;

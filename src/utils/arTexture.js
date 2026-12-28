@@ -3,9 +3,104 @@ import {
   normalizeVideoCrop,
   normalizeVideoMask
 } from '@utils/videoMasks';
+import { resolveTextFontUrl } from '@utils/textFonts';
 
 const MASK_TEXTURE_SIZE = 256;
 const MASK_ALPHA_TEST = 0.5;
+
+// Atributos/CSS que podrían pintar una caja alrededor del texto. El schema
+// `text` de A-Frame no define fondo: el texto se dibuja únicamente con glifos.
+const TEXT_BACKGROUND_ATTRS = ['background', 'background-color', 'backgroundcolor'];
+
+const clampTextOpacity = (value) => {
+  if (value === '' || value === null || value === undefined) return 1;
+  const parsed = Number(value);
+  if (!Number.isFinite(parsed)) return 1;
+  return Math.max(0, Math.min(1, parsed));
+};
+
+const clearTextBackground = (entity) => {
+  TEXT_BACKGROUND_ATTRS.forEach((attr) => {
+    if (typeof entity.hasAttribute === 'function' && entity.hasAttribute(attr)) {
+      entity.removeAttribute(attr);
+    }
+  });
+
+  if (entity.style) {
+    entity.style.background = 'transparent';
+    entity.style.backgroundColor = 'transparent';
+  }
+
+  // Algunos builds de A-Frame añaden background/backgroundColor al schema de
+  // `text`. Si existen, se neutralizan para que nunca se herede un fondo.
+  const textComp = entity.components && entity.components.text;
+  const textData = textComp && textComp.data;
+  if (textData && 'background' in textData && textData.background) {
+    entity.setAttribute('background', false);
+  }
+  if (textData && 'backgroundColor' in textData && textData.backgroundColor) {
+    entity.setAttribute('background-color', 'transparent');
+  }
+};
+
+/**
+ * Aplica la apariencia renderizable de un texto A-Frame (`a-text`).
+ *
+ * El texto solo debe mostrar sus glifos:
+ * - `font`: URL de la fuente MSDF seleccionada (o `roboto` nativa).
+ * - `color`: color elegido por el usuario.
+ * - `opacity`: opacidad configurada (1 por defecto).
+ * - `side: 'double'`: visible desde ambos lados.
+ * - Sin `background` ni `backgroundColor`.
+ *
+ * Las fuentes de `public/fonts` se generaron con msdf-bmfont-xml y tienen
+ * polaridad invertida respecto a la Roboto nativa de A-Frame (glifos claros
+ * sobre fondo oscuro). Por eso necesitan `negate: false`; con el `negate: true`
+ * por defecto el shader MSDF pinta el rectángulo completo como una caja sólida.
+ *
+ * @param {HTMLElement} entity Entidad `a-text`
+ * @param {object} el Elemento del store (font, color, opacity)
+ */
+export function applyTextAppearance(entity, el = {}) {
+  if (!entity) return;
+
+  const font = resolveTextFontUrl(el.font) || 'roboto';
+  const isNativeFont = font === 'roboto';
+  // Roboto nativa: negate true (glifos oscuros sobre fondo claro).
+  // Fuentes propias msdf-bmfont-xml: negate false (glifos claros sobre oscuro).
+  const negate = isNativeFont;
+  const color = el.color || '#FFFFFF';
+  const opacity = clampTextOpacity(el.opacity);
+  const prev = entity.__ctiTextAppearance || {};
+
+  if (!prev.backgroundCleared) {
+    clearTextBackground(entity);
+    prev.backgroundCleared = true;
+  }
+
+  if (prev.font !== font) {
+    entity.setAttribute('font', font);
+    prev.font = font;
+  }
+  if (prev.color !== color) {
+    entity.setAttribute('color', color);
+    prev.color = color;
+  }
+  if (prev.opacity !== opacity) {
+    entity.setAttribute('opacity', opacity);
+    prev.opacity = opacity;
+  }
+  if (prev.side !== 'double') {
+    entity.setAttribute('side', 'double');
+    prev.side = 'double';
+  }
+  if (prev.negate !== negate) {
+    entity.setAttribute('negate', negate);
+    prev.negate = negate;
+  }
+
+  entity.__ctiTextAppearance = prev;
+}
 
 // Texturas de máscara compartidas entre Editor y Player (se crean una vez).
 const maskTextureCache = new Map();

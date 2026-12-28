@@ -1,6 +1,7 @@
 import { store } from '@core/Store';
 import { saveProjectScene, saveProjectBranding } from '@core/database';
 import { cleanupAnimationTree } from '@utils/arAnimations';
+import { DEFAULT_TEXT_FONT } from '@utils/textFonts';
 
 // Inicializar estado del editor si no existe
 if (!store.get('editorElements')) {
@@ -197,7 +198,13 @@ export const editorActions = {
     } else if (type === 'box') {
       defaultProps = { color: '#FF0000' };
     } else if (type === 'text') {
-      defaultProps = { value: 'Texto AR', color: '#FFFFFF' };
+      defaultProps = {
+        value: 'Texto AR',
+        color: '#FFFFFF',
+        opacity: 1,
+        // URL del recurso MSDF en public/fonts (atributo `font` de a-text).
+        font: DEFAULT_TEXT_FONT
+      };
     } else if (type === 'lottie') {
       defaultProps = {
         // Animación Lottie de ejemplo servida desde public/lottie/sample.json

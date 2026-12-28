@@ -80,12 +80,63 @@ const sanitizeScale = (value) => (
   Number.isFinite(value) && Math.abs(value) > 1e-6 ? value : 1
 );
 
+// Extrae el radio (px) de `filter: blur(...)` del estilo calculado.
+const parseBlur = (value) => {
+  if (typeof value !== 'string' || value === 'none') return 0;
+  const match = value.match(/blur\(\s*(-?\d*\.?\d+)px\s*\)/);
+  if (!match) return 0;
+  const blur = parseFloat(match[1]);
+  if (!Number.isFinite(blur) || blur <= 0) return 0;
+  return Math.min(blur, 24);
+};
+
+// El shader MSDF/SDF de A-Frame no trae blur propio. Para el efecto Blur se
+// inyecta un muestreo de 5x5 taps alrededor de vUV en el material del texto.
+const TEXT_BLUR_SAMPLE_LINE = 'vec3 sampleColor = texture(map, vUV).rgb;';
+const TEXT_BLUR_SHADER_BLOCK = `vec3 sampleColor = vec3(0.0);
+  if (ctiBlur > 0.0001) {
+    float ctiStep = ctiBlur * 0.0022;
+    for (int ctiY = -2; ctiY <= 2; ctiY++) {
+      for (int ctiX = -2; ctiX <= 2; ctiX++) {
+        vec2 ctiOffset = vec2(float(ctiX), float(ctiY)) * ctiStep;
+        sampleColor += texture(map, vUV + ctiOffset).rgb;
+      }
+    }
+    sampleColor /= 25.0;
+  } else {
+    sampleColor = texture(map, vUV).rgb;
+  }`;
+
+const patchTextMaterialForBlur = (material) => {
+  if (!material || !material.isShaderMaterial || !material.uniforms) return false;
+  if (material.userData && material.userData.ctiBlurPatched) return true;
+
+  const fragment = material.fragmentShader;
+  if (
+    typeof fragment !== 'string'
+    || !fragment.includes('uniform vec3 color;')
+    || !fragment.includes(TEXT_BLUR_SAMPLE_LINE)
+  ) {
+    return false;
+  }
+
+  material.uniforms.ctiBlur = { value: 0 };
+  material.fragmentShader = fragment
+    .replace('uniform vec3 color;', 'uniform vec3 color;\nuniform float ctiBlur;')
+    .replace(TEXT_BLUR_SAMPLE_LINE, TEXT_BLUR_SHADER_BLOCK);
+  material.userData = material.userData || {};
+  material.userData.ctiBlurPatched = true;
+  material.needsUpdate = true;
+  return true;
+};
+
 const cssAnimComponentDefinition = {
   // Componente de una sola propiedad: this.data es el booleano activo.
   schema: { default: false },
 
   init() {
     this.touched = new Map();
+    this.touchedBlur = new Set();
     this.appliedTransform = false;
   },
 
@@ -115,6 +166,10 @@ const cssAnimComponentDefinition = {
       ? Math.max(0, Math.min(1, rawOpacity))
       : 1;
     this.applyOpacity(alpha);
+
+    // `filter: blur(...)` de la animación CSS se traslada al shader del texto.
+    const blur = parseBlur(style.filter);
+    this.applyBlur(blur);
   },
 
   applyTransform(sx, sy, tx, ty) {
@@ -146,7 +201,13 @@ const cssAnimComponentDefinition = {
 
         let base = this.touched.get(material);
         if (!base) {
-          base = { opacity: material.opacity, transparent: material.transparent };
+          // Los shaders SDF/MSDF de texto no leen `material.opacity`, sino
+          // el uniform `opacity`; se guarda también su valor base.
+          const opacityUniform = material.uniforms && material.uniforms.opacity;
+          const uniformOpacity = opacityUniform && Number.isFinite(opacityUniform.value)
+            ? opacityUniform.value
+            : null;
+          base = { opacity: material.opacity, transparent: material.transparent, uniformOpacity };
           this.touched.set(material, base);
         }
 
@@ -156,10 +217,42 @@ const cssAnimComponentDefinition = {
         if (Number.isFinite(targetOpacity) && Math.abs(material.opacity - targetOpacity) > 1e-4) {
           material.opacity = targetOpacity;
         }
+        if (base.uniformOpacity !== null) {
+          const opacityUniform = material.uniforms && material.uniforms.opacity;
+          const targetUniform = base.uniformOpacity * alpha;
+          if (opacityUniform && Math.abs(opacityUniform.value - targetUniform) > 1e-4) {
+            opacityUniform.value = targetUniform;
+          }
+        }
         if (material.transparent !== targetTransparent) {
           material.transparent = targetTransparent;
           material.needsUpdate = true;
         }
+      });
+    });
+  },
+
+  applyBlur(blurPx) {
+    const blur = Number.isFinite(blurPx) && blurPx > 0 ? blurPx : 0;
+
+    // Al terminar/retirar el efecto, devolver a 0 los materiales ya parcheados.
+    this.touchedBlur.forEach((material) => {
+      const uniform = material && material.uniforms && material.uniforms.ctiBlur;
+      if (uniform && Math.abs(uniform.value - blur) > 1e-3) uniform.value = blur;
+    });
+    if (blur <= 0) return;
+
+    const rootObj = this.el.object3D;
+    if (!rootObj) return;
+
+    rootObj.traverse((obj) => {
+      if (!obj.isMesh || !obj.material) return;
+      const materials = Array.isArray(obj.material) ? obj.material : [obj.material];
+      materials.forEach((material) => {
+        if (!patchTextMaterialForBlur(material)) return;
+        this.touchedBlur.add(material);
+        const uniform = material.uniforms && material.uniforms.ctiBlur;
+        if (uniform && Math.abs(uniform.value - blur) > 1e-3) uniform.value = blur;
       });
     });
   },
@@ -170,6 +263,12 @@ const cssAnimComponentDefinition = {
         if (Math.abs(material.opacity - base.opacity) > 1e-6) {
           material.opacity = base.opacity;
         }
+        if (base.uniformOpacity !== null) {
+          const opacityUniform = material.uniforms && material.uniforms.opacity;
+          if (opacityUniform && Math.abs(opacityUniform.value - base.uniformOpacity) > 1e-6) {
+            opacityUniform.value = base.uniformOpacity;
+          }
+        }
         if (material.transparent !== base.transparent) {
           material.transparent = base.transparent;
           material.needsUpdate = true;
@@ -179,6 +278,15 @@ const cssAnimComponentDefinition = {
       }
     });
     this.touched.clear();
+
+    this.touchedBlur.forEach((material) => {
+      try {
+        const uniform = material && material.uniforms && material.uniforms.ctiBlur;
+        if (uniform) uniform.value = 0;
+      } catch (error) {
+        // Material ya liberado
+      }
+    });
 
     if (this.appliedTransform) {
       const obj = this.el.object3D;

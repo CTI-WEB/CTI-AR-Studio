@@ -10,6 +10,7 @@ create table if not exists public.projects (
   name        text not null,
   scene_data  jsonb not null default '[]'::jsonb,
   target_src  text,
+  is_template boolean not null default false,
   created_at  timestamptz not null default now(),
   updated_at  timestamptz not null default now()
 );

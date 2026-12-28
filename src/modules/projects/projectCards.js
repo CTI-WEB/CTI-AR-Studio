@@ -4,12 +4,17 @@ import { Modal } from '@components/Modal';
 import { store } from '@core/Store';
 import {
   createProject,
-  deleteProject,
+  createProjectFromTemplate,
+  deleteProjectWithAssets,
+  exportProjectAsZip,
+  getTemplates,
+  markAsTemplate,
   updateProjectTarget,
   uploadTargetFile,
   uploadTargetReference,
   listProjectScans
 } from '@core/database';
+import { showToast } from '@utils/toast';
 import {
   MINDAR_ONLINE_COMPILER_URL,
   buildMindFileName,
@@ -611,14 +616,30 @@ export const openTargetModal = (project, options = {}) => {
  */
 export function createProjectCard(project, options = {}) {
   const refresh = typeof options.onChanged === 'function' ? options.onChanged : null;
+  const onDeleted = typeof options.onDeleted === 'function' ? options.onDeleted : null;
+  const isTemplate = Boolean(project.is_template);
 
-  const card = createElement('article', { classNames: ['card'] });
+  const card = createElement('article', {
+    classNames: ['card', isTemplate ? 'card--template' : '']
+  });
 
   const body = createElement('div', { classNames: ['card__body'] });
-  body.appendChild(createElement('h3', {
+  const heading = createElement('div', { classNames: ['card__heading'] });
+  heading.appendChild(createElement('h3', {
     classNames: ['card__title'],
     content: project.name || 'Proyecto sin nombre'
   }));
+  if (isTemplate) {
+    heading.appendChild(createElement('span', {
+      classNames: ['card__badge', 'card__badge--template'],
+      attributes: {
+        title: 'Plantilla reutilizable',
+        'aria-label': 'Plantilla'
+      },
+      content: '⭐ Plantilla'
+    }));
+  }
+  body.appendChild(heading);
   body.appendChild(createElement('p', {
     classNames: ['card__meta'],
     content: `Creado: ${formatDate(project.created_at)} · ${project.target_src ? 'Target propio' : 'Target de ejemplo'}`
@@ -684,6 +705,74 @@ export function createProjectCard(project, options = {}) {
     : `Generar un target .mind desde una imagen JPG/PNG para ${project.name || 'este proyecto'}`;
   targetBtn.setAttribute('aria-label', `${targetLabel} de ${project.name || 'este proyecto'}`);
 
+  let templateBusy = false;
+  const templateBtn = Button({
+    variant: 'outline',
+    size: 'sm',
+    label: isTemplate ? 'Quitar plantilla' : '⭐ Guardar como Plantilla',
+    className: 'card__template-btn',
+    onClick: async () => {
+      if (templateBusy) return;
+      templateBusy = true;
+      const nextValue = !isTemplate;
+      const defaultLabel = isTemplate ? 'Quitar plantilla' : '⭐ Guardar como Plantilla';
+      templateBtn.disabled = true;
+      templateBtn.textContent = nextValue ? 'Guardando...' : 'Quitando...';
+
+      try {
+        await markAsTemplate(project.id, nextValue);
+        project.is_template = nextValue;
+        showToast(nextValue ? 'Proyecto marcado como plantilla' : 'Plantilla eliminada');
+        if (refresh) {
+          await refresh();
+        } else {
+          templateBusy = false;
+          templateBtn.disabled = false;
+          templateBtn.textContent = nextValue ? 'Quitar plantilla' : '⭐ Guardar como Plantilla';
+        }
+      } catch (error) {
+        console.error('Error actualizando la plantilla del proyecto:', error);
+        templateBusy = false;
+        templateBtn.disabled = false;
+        templateBtn.textContent = defaultLabel;
+        showToast('No se pudo actualizar la plantilla');
+      }
+    }
+  });
+  templateBtn.title = isTemplate
+    ? 'Quitar la marca de plantilla de este proyecto'
+    : 'Guardar este proyecto como plantilla reutilizable';
+  templateBtn.setAttribute('aria-label', `${isTemplate ? 'Quitar plantilla' : 'Guardar como plantilla'}: ${project.name || 'este proyecto'}`);
+
+  let exporting = false;
+  const exportBtn = Button({
+    variant: 'outline',
+    size: 'sm',
+    label: '📥 Exportar',
+    className: 'card__export-btn',
+    onClick: async () => {
+      if (exporting) return;
+      exporting = true;
+      exportBtn.disabled = true;
+      exportBtn.textContent = 'Exportando...';
+      showToast('Generando archivo...');
+
+      try {
+        await exportProjectAsZip(project.id);
+        showToast('Proyecto exportado');
+      } catch (error) {
+        console.error('Error exportando el proyecto:', error);
+        showToast('Error al exportar proyecto');
+      } finally {
+        exporting = false;
+        exportBtn.disabled = false;
+        exportBtn.textContent = '📥 Exportar';
+      }
+    }
+  });
+  exportBtn.title = `Exportar "${project.name || 'este proyecto'}" como archivo ZIP`;
+  exportBtn.setAttribute('aria-label', `Exportar proyecto ${project.name || 'sin nombre'} como ZIP`);
+
   const deleteBtn = Button({
     variant: 'ghost',
     size: 'sm',
@@ -699,11 +788,21 @@ export function createProjectCard(project, options = {}) {
       deleteBtn.textContent = 'Eliminando...';
 
       try {
-        await deleteProject(project.id);
+        await deleteProjectWithAssets(project.id);
         if (store.get('currentProjectId') === project.id) {
           store.set('currentProjectId', null);
         }
+        // Aviso inmediato (p. ej. refrescar el monitor de uso del Dashboard)
+        // antes de recargar el listado de proyectos.
+        if (onDeleted) {
+          try {
+            await onDeleted(project);
+          } catch (hookError) {
+            console.error('Error en el callback onDeleted:', hookError);
+          }
+        }
         if (refresh) await refresh();
+        showToast('Proyecto, assets y target eliminados');
       } catch (error) {
         console.error('Error eliminando el proyecto:', error);
         deleteBtn.disabled = false;
@@ -713,43 +812,138 @@ export function createProjectCard(project, options = {}) {
     }
   });
 
-  actions.append(editBtn, shareBtn, targetBtn, deleteBtn);
+  actions.append(editBtn, shareBtn, targetBtn, templateBtn, exportBtn, deleteBtn);
   card.append(body, actions);
   return card;
 }
 
 /**
- * Modal para crear un proyecto nuevo vacío. Reutilizado por Dashboard y Proyectos.
+ * Modal para crear un proyecto nuevo vacío o a partir de una plantilla.
+ * Reutilizado por Dashboard y Proyectos.
  */
 export function openCreateProjectModal(options = {}) {
   const onCreated = typeof options.onCreated === 'function' ? options.onCreated : null;
+  const providedTemplates = Array.isArray(options.templates) ? options.templates : null;
+  const idSuffix = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
 
+  let modal;
+  let closed = false;
+
+  const closeModal = () => {
+    closed = true;
+    if (modal && modal.parentNode) modal.parentNode.removeChild(modal);
+  };
+
+  const wrapper = createElement('div', { classNames: ['project-create-modal'] });
+
+  const inputId = `project-create-name-${idSuffix}`;
   const input = createElement('input', {
     classNames: ['target-create-modal__input'],
     attributes: {
+      id: inputId,
       type: 'text',
-      placeholder: 'Nombre del proyecto'
+      placeholder: 'Nombre del proyecto',
+      autocomplete: 'off'
     }
   });
+  const nameField = createElement('div', { classNames: ['project-create-modal__field'] });
+  nameField.append(
+    createElement('label', {
+      classNames: ['project-create-modal__label'],
+      attributes: { for: inputId },
+      content: 'Nombre del proyecto'
+    }),
+    input
+  );
 
-  let modal;
+  const selectId = `project-create-template-${idSuffix}`;
+  const templateSelect = createElement('select', {
+    classNames: ['project-create-modal__select'],
+    attributes: { id: selectId }
+  });
+  const templateHint = createElement('p', {
+    classNames: ['project-create-modal__hint'],
+    attributes: { 'aria-live': 'polite' }
+  });
+  const templateField = createElement('div', { classNames: ['project-create-modal__field'] });
+  templateField.append(
+    createElement('label', {
+      classNames: ['project-create-modal__label'],
+      attributes: { for: selectId },
+      content: 'Plantilla base'
+    }),
+    templateSelect,
+    templateHint
+  );
 
-  const closeModal = () => {
-    if (modal && modal.parentNode) modal.parentNode.removeChild(modal);
+  wrapper.append(nameField, templateField);
+
+  const populateTemplates = (list) => {
+    const templates = Array.isArray(list) ? list : [];
+    templateSelect.innerHTML = '';
+
+    templateSelect.appendChild(createElement('option', {
+      attributes: { value: '' },
+      content: 'Proyecto en blanco'
+    }));
+
+    templates.forEach((template) => {
+      if (!template || !template.id) return;
+      templateSelect.appendChild(createElement('option', {
+        attributes: { value: template.id },
+        content: `⭐ ${template.name || 'Plantilla sin nombre'}`
+      }));
+    });
+
+    templateSelect.disabled = false;
+    templateHint.textContent = templates.length
+      ? 'Elige una plantilla para clonar su escena y su marca, o empieza en blanco.'
+      : 'No hay plantillas guardadas. Puedes crear un proyecto en blanco.';
   };
+
+  if (providedTemplates) {
+    populateTemplates(providedTemplates);
+  } else {
+    templateSelect.disabled = true;
+    templateSelect.appendChild(createElement('option', {
+      attributes: { value: '' },
+      content: 'Cargando plantillas...'
+    }));
+    templateHint.textContent = 'Cargando plantillas disponibles...';
+
+    getTemplates()
+      .then((list) => {
+        if (closed) return;
+        populateTemplates(list);
+      })
+      .catch((error) => {
+        if (closed) return;
+        console.error('Error cargando las plantillas:', error);
+        populateTemplates([]);
+        templateHint.textContent = 'No se pudieron cargar las plantillas. Puedes crear un proyecto en blanco.';
+      });
+  }
 
   const createBtn = Button({
     variant: 'primary',
     label: 'Crear',
     onClick: async () => {
       const name = input.value.trim();
-      if (!name) return;
+      if (!name) {
+        input.focus();
+        return;
+      }
 
+      const templateId = templateSelect.value;
       createBtn.disabled = true;
       createBtn.textContent = 'Creando...';
 
       try {
-        await createProject(name, []);
+        if (templateId) {
+          await createProjectFromTemplate(templateId, name);
+        } else {
+          await createProject(name, []);
+        }
         closeModal();
         // Refrescar el listado sin recargar la página
         if (onCreated) await onCreated();
@@ -764,7 +958,7 @@ export function openCreateProjectModal(options = {}) {
 
   modal = Modal({
     title: 'Nuevo Proyecto',
-    content: input,
+    content: wrapper,
     actions: [
       Button({ variant: 'outline', label: 'Cancelar', onClick: closeModal }),
       createBtn
@@ -773,7 +967,10 @@ export function openCreateProjectModal(options = {}) {
   });
 
   input.addEventListener('keydown', (e) => {
-    if (e.key === 'Enter') createBtn.click();
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      createBtn.click();
+    }
   });
 
   document.body.appendChild(modal);

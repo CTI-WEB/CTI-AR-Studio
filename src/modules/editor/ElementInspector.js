@@ -11,6 +11,7 @@ import { uploadAssetFile } from '@core/database';
 import {
   CSS_EFFECT_OPTIONS,
   DEFAULT_ANIMATION_TO,
+  ANIMATION_TYPE_OPTIONS,
   normalizeAnimation,
   createDefaultAnimation
 } from '@utils/animationConfig';
@@ -20,6 +21,11 @@ import {
   normalizeVideoCrop,
   normalizeVideoMask
 } from '@utils/videoMasks';
+import {
+  TEXT_FONT_GROUPS,
+  normalizeTextFont,
+  getTextFontFamily
+} from '@utils/textFonts';
 
 const TYPE_LABELS = {
   box: 'Cubo',
@@ -1201,6 +1207,43 @@ export function ElementInspector() {
       valueField.appendChild(valueInput);
       section.appendChild(valueField);
 
+      // Selector de fuente agrupado por estilo. El valor es la URL del
+      // recurso MSDF que recibe el atributo `font` del `a-text` en la escena.
+      const fontField = createElement('div', { classNames: ['inspector-field'] });
+      fontField.appendChild(createElement('label', {
+        attributes: { for: 'inspector-text-font' },
+        content: 'Fuente'
+      }));
+      const fontSelect = createElement('select', {
+        attributes: {
+          id: 'inspector-text-font',
+          'aria-label': 'Fuente del texto'
+        }
+      });
+      TEXT_FONT_GROUPS.forEach((group) => {
+        const optgroup = createElement('optgroup', {
+          attributes: { label: group.label }
+        });
+        group.fonts.forEach((font) => {
+          const option = createElement('option', {
+            attributes: { value: font.value },
+            content: font.label
+          });
+          option.style.fontFamily = font.family;
+          optgroup.appendChild(option);
+        });
+        fontSelect.appendChild(optgroup);
+      });
+      fontSelect.value = normalizeTextFont(element.font);
+      fontSelect.style.fontFamily = getTextFontFamily(fontSelect.value);
+      fontSelect.addEventListener('change', () => {
+        const now = getElement();
+        editorActions.updateElement(now.id, { font: fontSelect.value });
+        fontSelect.style.fontFamily = getTextFontFamily(fontSelect.value);
+      });
+      fontField.appendChild(fontSelect);
+      section.appendChild(fontField);
+
       const colorField = createElement('div', { classNames: ['inspector-field'] });
       colorField.appendChild(createElement('label', { content: 'Color' }));
       const colorInput = createElement('input', {
@@ -1211,6 +1254,36 @@ export function ElementInspector() {
       });
       colorField.appendChild(colorInput);
       section.appendChild(colorField);
+
+      // Opacidad de los glifos (el texto nunca pinta fondo, solo el texto).
+      const rawOpacity = Number(element.opacity);
+      const textOpacity = element.opacity === '' || element.opacity === null
+        || element.opacity === undefined || !Number.isFinite(rawOpacity)
+        ? 1
+        : Math.max(0, Math.min(1, rawOpacity));
+      const opacityField = createElement('div', { classNames: ['inspector-field'] });
+      opacityField.appendChild(createElement('label', {
+        attributes: { for: 'inspector-text-opacity' },
+        content: 'Opacidad'
+      }));
+      const opacityInput = createElement('input', {
+        classNames: ['inspector-text-opacity'],
+        attributes: {
+          id: 'inspector-text-opacity',
+          type: 'range',
+          min: '0',
+          max: '1',
+          step: '0.05',
+          value: String(textOpacity),
+          'aria-label': 'Opacidad del texto'
+        }
+      });
+      opacityInput.addEventListener('input', () => {
+        const now = getElement();
+        editorActions.updateElement(now.id, { opacity: Number(opacityInput.value) });
+      });
+      opacityField.appendChild(opacityInput);
+      section.appendChild(opacityField);
 
       contentDiv.appendChild(section);
     }
@@ -1233,13 +1306,14 @@ export function ElementInspector() {
     }
 
     // -----------------------------------------------------------------------
-    // Efecto CSS (.anim-pulse / .anim-fade-in / .anim-slide-up)
+    // Efecto CSS (.anim-fade-in / .anim-blur-in / .anim-blink / .anim-pulse / .anim-slide-up)
     // -----------------------------------------------------------------------
     const cssSection = createSection('Efecto CSS');
     const cssField = createElement('div', { classNames: ['inspector-field'] });
     cssField.appendChild(createElement('label', { content: 'Animación CSS' }));
 
     const cssSelect = createElement('select', {
+      classNames: ['inspector-effect-select'],
       attributes: { 'aria-label': 'Efecto CSS' }
     });
     CSS_EFFECT_OPTIONS.forEach(({ value, label }) => {
@@ -1267,7 +1341,7 @@ export function ElementInspector() {
     const animSection = createSection('Animación');
     animSection.appendChild(createElement('p', {
       classNames: ['inspector-hint'],
-      content: 'Animación nativa de A-Frame (property, to, dur, loop). Se reproduce en Modo Preview y en el Player.'
+      content: 'Animación nativa de A-Frame. Elige una animación predefinida (rotación continua, flotación o rebote) o personaliza property, to, dur y loop. Se reproduce en Modo Preview y en el Player.'
     }));
 
     let currentAnim = normalizeAnimation(element.animation);
@@ -1275,17 +1349,47 @@ export function ElementInspector() {
     const animFieldContainers = [];
 
     const animEnabled = createElement('input', {
-      attributes: { type: 'checkbox', 'aria-label': 'Activar animación' }
+      attributes: {
+        id: 'inspector-animation-enabled',
+        type: 'checkbox',
+        'aria-label': 'Activar animación'
+      }
     });
     animEnabled.checked = Boolean(currentAnim);
     const animToggleRow = createElement('label', { classNames: ['inspector-checkbox'] });
     animToggleRow.append(animEnabled, createElement('span', { content: 'Activar animación' }));
     animSection.appendChild(animToggleRow);
 
+    const typeField = createElement('div', { classNames: ['inspector-field'] });
+    typeField.appendChild(createElement('label', {
+      attributes: { for: 'inspector-animation-type' },
+      content: 'Tipo de animación'
+    }));
+    const typeSelect = createElement('select', {
+      classNames: ['inspector-animation-type'],
+      attributes: {
+        id: 'inspector-animation-type',
+        'aria-label': 'Tipo de animación'
+      }
+    });
+    ANIMATION_TYPE_OPTIONS.forEach(({ value, label }) => {
+      typeSelect.appendChild(createElement('option', {
+        attributes: { value },
+        content: label
+      }));
+    });
+    typeSelect.value = currentAnim ? currentAnim.type : 'custom';
+    typeField.appendChild(typeSelect);
+    animSection.appendChild(typeField);
+
     const propField = createElement('div', { classNames: ['inspector-field'] });
     propField.appendChild(createElement('label', { content: 'Propiedad (property)' }));
     const propSelect = createElement('select', {
-      attributes: { 'aria-label': 'Propiedad de la animación' }
+      classNames: ['inspector-animation-property'],
+      attributes: {
+        id: 'inspector-animation-property',
+        'aria-label': 'Propiedad de la animación'
+      }
     });
     [
       ['position', 'Posición (position)'],
@@ -1349,12 +1453,13 @@ export function ElementInspector() {
     animFieldInputs.push(loopInput);
     animSection.appendChild(loopRow);
 
-    animFieldContainers.push(propField, toRow, durField.wrapper, loopRow);
-    animFieldInputs.push(propSelect);
+    animFieldContainers.push(typeField, propField, toRow, durField.wrapper, loopRow);
+    animFieldInputs.push(typeSelect, propSelect);
 
     const syncAnimInputs = () => {
       const cfg = currentAnim;
       const property = cfg ? cfg.property : 'position';
+      typeSelect.value = cfg ? cfg.type : 'custom';
       propSelect.value = property;
       const fallbackTo = DEFAULT_ANIMATION_TO[property] || DEFAULT_ANIMATION_TO.position;
       ['x', 'y', 'z'].forEach((axis) => {
@@ -1380,7 +1485,7 @@ export function ElementInspector() {
 
     animEnabled.addEventListener('change', () => {
       currentAnim = animEnabled.checked
-        ? createDefaultAnimation(propSelect.value || 'position')
+        ? createDefaultAnimation(propSelect.value || 'position', typeSelect.value || 'custom')
         : null;
       setAnimFieldsEnabled(Boolean(currentAnim));
       syncAnimInputs();
@@ -1391,15 +1496,29 @@ export function ElementInspector() {
       });
     });
 
+    typeSelect.addEventListener('change', () => {
+      if (!currentAnim) return;
+      const type = ANIMATION_TYPE_OPTIONS.some((option) => option.value === typeSelect.value)
+        ? typeSelect.value
+        : 'custom';
+      currentAnim = createDefaultAnimation(propSelect.value || 'position', type);
+      syncAnimInputs();
+      commitAnim();
+    });
+
     propSelect.addEventListener('change', () => {
       if (!currentAnim) return;
       const property = ['position', 'rotation', 'scale'].includes(propSelect.value)
         ? propSelect.value
         : 'position';
+      // Cambiar la propiedad a mano convierte la animación en personalizada.
       currentAnim = {
         ...currentAnim,
+        type: 'custom',
         property,
-        to: { ...DEFAULT_ANIMATION_TO[property] }
+        to: { ...DEFAULT_ANIMATION_TO[property] },
+        easing: 'easeInOutQuad',
+        dir: 'normal'
       };
       syncAnimInputs();
       commitAnim();

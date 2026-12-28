@@ -5,14 +5,17 @@ import { store } from '@core/Store';
 import { onViewCleanup } from '@core/lifecycle';
 import {
   listProjects,
+  getTemplates,
   getStorageUsage,
   getProjectCount,
+  importProjectFromZip,
   isSupabaseConfigured
 } from '@core/database';
 import {
   createProjectCard,
   openCreateProjectModal
 } from '@modules/projects/projectCards';
+import { showToast } from '@utils/toast';
 
 // El Dashboard es un resumen: solo muestra los proyectos más recientes.
 // El listado completo (con paginación) vive en la vista Proyectos.
@@ -59,6 +62,7 @@ export function DashboardView() {
   const content = createElement('div', { classNames: ['dashboard'] });
 
   let projects = [];
+  let templates = [];
   let disposed = false;
 
   // Referencias a los elementos que vamos a actualizar dinámicamente
@@ -116,13 +120,29 @@ export function DashboardView() {
     })
   );
   const usageHeader = createElement('div', { classNames: ['usage-monitor__header'] });
-  usageHeader.append(
-    usageHeading,
+
+  // Botón pequeño de refresco manual del monitor de uso.
+  const refreshUsageBtn = createElement('button', {
+    classNames: ['usage-monitor__refresh'],
+    attributes: {
+      id: 'usage-monitor-refresh',
+      type: 'button',
+      'aria-label': 'Actualizar monitor de almacenamiento',
+      title: 'Actualizar uso de almacenamiento'
+    },
+    content: '🔄'
+  });
+
+  const usageHeaderActions = createElement('div', { classNames: ['usage-monitor__actions'] });
+  usageHeaderActions.append(
     createElement('span', {
       classNames: ['usage-monitor__badge'],
       content: 'Límite Free · 1 GB'
-    })
+    }),
+    refreshUsageBtn
   );
+
+  usageHeader.append(usageHeading, usageHeaderActions);
 
   const usageGrid = createElement('div', { classNames: ['usage-monitor__grid'] });
 
@@ -244,20 +264,62 @@ export function DashboardView() {
     databaseHint.textContent = 'No se pudo consultar la tabla projects.';
   };
 
-  const loadSystemUsage = async () => {
-    const [storageResult, countResult] = await Promise.allSettled([
-      getStorageUsage(),
-      getProjectCount()
-    ]);
+  let usageRequestSeq = 0;
+  let usageRefreshing = false;
 
-    if (disposed) return;
+  const setUsageRefreshing = (refreshing) => {
+    usageRefreshing = Boolean(refreshing);
+    refreshUsageBtn.disabled = usageRefreshing;
+    refreshUsageBtn.classList.toggle('is-refreshing', usageRefreshing);
+    refreshUsageBtn.setAttribute('aria-busy', usageRefreshing ? 'true' : 'false');
+  };
 
+  // Actualiza los datos y fuerza un re-render del DOM del monitor de uso.
+  const renderUsageMonitor = (storageResult, countResult) => {
     if (storageResult.status === 'fulfilled') renderStorageUsage(storageResult.value);
     else renderStorageError(storageResult.reason);
 
     if (countResult.status === 'fulfilled') renderProjectCount(countResult.value);
     else renderProjectCountError(countResult.reason);
+
+    // Reinserta las tarjetas para forzar un re-render completo del monitor
+    // (mantiene referencias, listeners y el botón de refresco).
+    usageGrid.replaceChildren(storageCard, databaseCard);
+    if (!databaseCard.parentNode) usageGrid.appendChild(databaseCard);
+
+    storageCard.classList.remove('is-refreshing');
+    void storageCard.offsetWidth;
+    storageCard.classList.add('is-refreshing');
+    window.setTimeout(() => storageCard.classList.remove('is-refreshing'), 500);
   };
+
+  const loadSystemUsage = async ({ manual = false } = {}) => {
+    if (disposed) return;
+    const seq = ++usageRequestSeq;
+
+    if (manual || usageRefreshing) setUsageRefreshing(true);
+
+    // getStorageUsage se ejecuta inmediatamente al iniciar el refresco.
+    const [storageResult, countResult] = await Promise.allSettled([
+      getStorageUsage(),
+      getProjectCount()
+    ]);
+
+    if (disposed || seq !== usageRequestSeq) return;
+
+    renderUsageMonitor(storageResult, countResult);
+    setUsageRefreshing(false);
+  };
+
+  const refreshUsageAfterDelete = () => {
+    if (disposed) return Promise.resolve();
+    const pending = loadSystemUsage({ manual: true });
+    return pending && typeof pending.catch === 'function' ? pending.catch(() => {}) : pending;
+  };
+
+  refreshUsageBtn.addEventListener('click', () => {
+    void loadSystemUsage({ manual: true });
+  });
 
   // Sección inferior del Dashboard: estadísticas + proyectos recientes.
   // En móvil ocupa su propia fila dentro del grid de `.dashboard`.
@@ -317,6 +379,30 @@ export function DashboardView() {
   projectsSection.appendChild(projectsGrid);
   content.appendChild(projectsSection);
 
+  // Sección "Mis Plantillas": solo proyectos marcados con is_template = true.
+  const templatesSection = createElement('section', {
+    classNames: ['dashboard-templates'],
+    attributes: { 'aria-labelledby': 'dashboard-templates-title' }
+  });
+  const templatesHeader = createElement('div', { classNames: ['projects-section__header'] });
+  const templatesHint = createElement('span', {
+    classNames: ['projects-section__hint'],
+    content: 'Proyectos listos para reutilizar'
+  });
+  templatesHeader.append(
+    createElement('h2', {
+      classNames: ['projects-section__title'],
+      attributes: { id: 'dashboard-templates-title' },
+      content: 'Mis Plantillas'
+    }),
+    templatesHint
+  );
+  const templatesGrid = createElement('div', {
+    classNames: ['grid', 'grid--cards', 'dashboard-templates__grid']
+  });
+  templatesSection.append(templatesHeader, templatesGrid);
+  content.appendChild(templatesSection);
+
   const renderState = (message, type) => {
     projectsGrid.innerHTML = '';
     projectsGrid.appendChild(createElement('div', {
@@ -328,21 +414,51 @@ export function DashboardView() {
   const renderProjects = () => {
     projectsGrid.innerHTML = '';
 
-    if (!projects.length) {
+    // Las plantillas viven en su propia sección "Mis Plantillas".
+    const regularProjects = projects.filter(project => !project.is_template);
+
+    if (!regularProjects.length) {
       projectsHint.textContent = 'Sin proyectos todavía';
       viewAllBtn.textContent = 'Ver todos los proyectos';
       renderState('Todavía no tienes proyectos. Crea uno con el botón "Nuevo Proyecto".', 'empty');
       return;
     }
 
-    const recent = projects.slice(0, RECENT_PROJECTS_LIMIT);
-    projectsHint.textContent = projects.length > RECENT_PROJECTS_LIMIT
-      ? `Mostrando los ${recent.length} más recientes de ${projects.length}`
-      : `${projects.length} ${projects.length === 1 ? 'proyecto' : 'proyectos'} · más recientes primero`;
-    viewAllBtn.textContent = `Ver todos los proyectos (${projects.length})`;
+    const recent = regularProjects.slice(0, RECENT_PROJECTS_LIMIT);
+    projectsHint.textContent = regularProjects.length > RECENT_PROJECTS_LIMIT
+      ? `Mostrando los ${recent.length} más recientes de ${regularProjects.length}`
+      : `${regularProjects.length} ${regularProjects.length === 1 ? 'proyecto' : 'proyectos'} · más recientes primero`;
+    viewAllBtn.textContent = `Ver todos los proyectos (${regularProjects.length})`;
 
     recent.forEach(project => {
-      projectsGrid.appendChild(createProjectCard(project, { onChanged: loadProjects }));
+      projectsGrid.appendChild(createProjectCard(project, {
+        onChanged: loadProjects,
+        onDeleted: refreshUsageAfterDelete
+      }));
+    });
+  };
+
+  const renderTemplates = () => {
+    templatesGrid.innerHTML = '';
+
+    if (!templates.length) {
+      templatesHint.textContent = 'Aún no tienes plantillas guardadas';
+      templatesGrid.appendChild(createElement('div', {
+        classNames: ['state-message', 'state-message--empty'],
+        content: 'Marca un proyecto con «⭐ Guardar como Plantilla» para reutilizarlo aquí.'
+      }));
+      return;
+    }
+
+    templatesHint.textContent = templates.length === 1
+      ? '1 plantilla lista para reutilizar'
+      : `${templates.length} plantillas listas para reutilizar`;
+
+    templates.forEach(template => {
+      templatesGrid.appendChild(createProjectCard(template, {
+        onChanged: loadProjects,
+        onDeleted: refreshUsageAfterDelete
+      }));
     });
   };
 
@@ -351,9 +467,24 @@ export function DashboardView() {
     renderState('Cargando proyectos...', 'loading');
 
     try {
-      const data = await listProjects();
+      const [projectsResult, templatesResult] = await Promise.allSettled([
+        listProjects(),
+        getTemplates()
+      ]);
       if (disposed) return;
-      projects = Array.isArray(data) ? data : [];
+
+      if (projectsResult.status !== 'fulfilled') {
+        throw projectsResult.reason;
+      }
+
+      projects = Array.isArray(projectsResult.value) ? projectsResult.value : [];
+
+      if (templatesResult.status === 'fulfilled') {
+        templates = Array.isArray(templatesResult.value) ? templatesResult.value : [];
+      } else {
+        console.warn('No se pudieron cargar las plantillas:', templatesResult.reason);
+        templates = [];
+      }
 
       // Sincronizar el store con el listado cargado
       store.set('projects', projects.map(project => ({
@@ -364,12 +495,15 @@ export function DashboardView() {
 
       renderStats();
       renderProjects();
+      renderTemplates();
     } catch (error) {
       if (disposed) return;
       console.error('Error cargando proyectos desde Supabase:', error);
       projects = [];
+      templates = [];
       store.set('projects', []);
       renderStats();
+      renderTemplates();
       projectsHint.textContent = 'Error al cargar';
       renderState(
         isSupabaseConfigured
@@ -379,6 +513,67 @@ export function DashboardView() {
       );
     }
   };
+
+  // -------------------------------------------------------------------------
+  // Importación de proyectos desde ZIP
+  // -------------------------------------------------------------------------
+  let importing = false;
+  const importInput = createElement('input', {
+    classNames: ['dashboard-import-input'],
+    attributes: {
+      type: 'file',
+      accept: '.zip,application/zip,application/x-zip-compressed',
+      hidden: '',
+      tabindex: '-1',
+      'aria-hidden': 'true'
+    }
+  });
+  content.appendChild(importInput);
+
+  const importBtn = Button({
+    variant: 'outline',
+    label: '📤 Importar Proyecto',
+    className: 'dashboard-import-btn'
+  });
+  importBtn.title = 'Importar un proyecto desde un archivo ZIP exportado por CTI AR Studio';
+  importBtn.setAttribute('aria-label', 'Importar proyecto desde archivo ZIP');
+  importBtn.addEventListener('click', () => {
+    if (importing) return;
+    importInput.value = '';
+    importInput.click();
+  });
+
+  importInput.addEventListener('change', async () => {
+    const file = importInput.files && importInput.files[0];
+    importInput.value = '';
+    if (!file || importing) return;
+
+    importing = true;
+    importBtn.disabled = true;
+    importBtn.textContent = 'Importando...';
+
+    try {
+      const created = await importProjectFromZip(file, {
+        onProgress: (status) => {
+          if (!disposed) showToast(status);
+        }
+      });
+      if (disposed) return;
+      console.log('Proyecto importado desde ZIP:', created && created.id);
+      showToast('Proyecto importado exitosamente');
+      await loadProjects();
+      if (!disposed) void loadSystemUsage({ manual: true });
+    } catch (error) {
+      console.error('Error importando el proyecto:', error);
+      if (!disposed) {
+        showToast(error && error.message ? error.message : 'Error al importar proyecto');
+      }
+    } finally {
+      importing = false;
+      importBtn.disabled = false;
+      importBtn.textContent = '📤 Importar Proyecto';
+    }
+  });
 
   onViewCleanup(() => {
     disposed = true;
@@ -393,10 +588,13 @@ export function DashboardView() {
     title: 'Dashboard',
     description: 'Resumen de tu actividad',
     content: content,
-    actions: [Button({
-      variant: 'primary',
-      label: 'Nuevo Proyecto',
-      onClick: () => openCreateProjectModal({ onCreated: loadProjects })
-    })]
+    actions: [
+      importBtn,
+      Button({
+        variant: 'primary',
+        label: 'Nuevo Proyecto',
+        onClick: () => openCreateProjectModal({ onCreated: loadProjects, templates })
+      })
+    ]
   });
 }

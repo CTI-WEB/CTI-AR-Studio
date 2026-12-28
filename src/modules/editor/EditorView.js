@@ -12,7 +12,7 @@ import {
 import { store } from '@core/Store';
 import { onViewCleanup } from '@core/lifecycle';
 import { getProject, uploadTargetFile, updateProjectTarget } from '@core/database';
-import { applyMediaTextureTransform } from '@utils/arTexture';
+import { applyMediaTextureTransform, applyTextAppearance } from '@utils/arTexture';
 import { buildMindarImageAttribute, isMobileDevice } from '@utils/mindarConfig';
 import { getTargetReferenceUrl } from '@utils/mindarTargetCompiler';
 import { teardownARScene, guardMindarResize } from '@utils/arTeardown';
@@ -1562,15 +1562,13 @@ export function EditorView() {
 
       if (el.type === 'text') {
         const value = el.value || 'Text';
-        const color = el.color || '#FFF';
+
+        // Solo glifos: fuente, color, opacidad, side double y sin fondo.
+        applyTextAppearance(visual, el);
 
         if (entity.__editorProps.value !== value) {
           visual.setAttribute('value', value);
           entity.__editorProps.value = value;
-        }
-        if (entity.__editorProps.color !== color) {
-          visual.setAttribute('color', color);
-          entity.__editorProps.color = color;
         }
         if (entity.__editorProps.align !== 'center') {
           visual.setAttribute('align', 'center');

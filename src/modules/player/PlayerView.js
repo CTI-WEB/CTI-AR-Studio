@@ -12,6 +12,7 @@ import {
   applyModelAnimation
 } from '@utils/arAnimations';
 import { trackProjectScan } from '@utils/scanAnalytics';
+import { applyTextAppearance } from '@utils/arTexture';
 
 // Iconos del botón de sonido de los videos del Player (SVG en línea).
 const AUDIO_ICON_MUTED = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M11 5 6 9H3v6h3l5 4V5z"/><line x1="22" y1="9" x2="16" y2="15"/><line x1="16" y1="9" x2="22" y2="15"/></svg>';
@@ -461,8 +462,9 @@ export function PlayerView() {
       if (el.type === 'box') {
         visual.setAttribute('color', el.color || '#FF0000');
       } else if (el.type === 'text') {
+        // Solo glifos: fuente MSDF, color, opacidad, side double y sin fondo.
+        applyTextAppearance(visual, el);
         visual.setAttribute('value', el.value || 'Text');
-        visual.setAttribute('color', el.color || '#FFF');
         visual.setAttribute('align', 'center');
       } else if (el.type === 'lottie') {
         const src = typeof el.src === 'string' ? el.src.trim() : '';
