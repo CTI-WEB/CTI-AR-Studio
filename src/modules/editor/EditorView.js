@@ -25,6 +25,7 @@ import {
   applyModelAnimation,
   cleanupAnimationTree
 } from '@utils/arAnimations';
+import { ensureArLibraries } from '@utils/arLibraries';
 
 const DEFAULT_TARGET_SRC = 'https://raw.githubusercontent.com/hiukim/mind-ar-js/master/examples/image-tracking/assets/card-example/card.mind';
 const DEFAULT_TARGET_IMAGE_SRC = 'https://cdn.jsdelivr.net/gh/hiukim/mind-ar-js@1.2.5/examples/image-tracking/assets/card-example/card.png';
@@ -2320,6 +2321,21 @@ export function EditorView() {
 
   const boot = async () => {
     const projectId = getProjectIdFromUrl();
+
+    // A-Frame y MindAR se cargan de forma diferida (el Router ya los pidió
+    // antes de importar este módulo; aquí la promesa compartida es no-op).
+    try {
+      await ensureArLibraries();
+    } catch (error) {
+      if (disposed) return;
+      console.error('No se pudieron cargar las librerías AR:', error);
+      sceneWrapper.appendChild(createElement('div', {
+        classNames: ['loading', 'loading--error'],
+        content: 'No se pudieron cargar los motores AR (A-Frame/MindAR). Revisa tu conexión y recarga la página.'
+      }));
+      return;
+    }
+    if (disposed) return;
 
     // Cargar el proyecto indicado en la URL; si no hay ID, empezar con una escena vacía
     if (projectId) {

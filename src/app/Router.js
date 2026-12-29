@@ -1,17 +1,31 @@
 import { store } from '@core/Store';
 import { runViewCleanups } from '@core/lifecycle';
 import { stopAllCameraStreams } from '@utils/arTeardown';
+import { ensureArLibraries } from '@utils/arLibraries';
 import { routes } from './routes';
 
-// Carga diferida de vistas: Dashboard no descarga el código del Editor/Player
-// ni componentes pesados (Lottie, compilador QR, MindAR UI) hasta que se abre
-// su ruta. Cada loader devuelve la fábrica de la vista correspondiente.
+// Carga diferida de vistas (equivalente a React.lazy + Suspense en este stack
+// sin React): Dashboard no descarga el código del Editor/Player ni componentes
+// pesados (Lottie, compilador QR, MindAR UI) hasta que se abre su ruta. Cada
+// loader devuelve la fábrica de la vista correspondiente.
+//
+// Editor y Player además esperan a que A-Frame y MindAR estén cargados antes
+// de importar su chunk: sus módulos usan window.AFRAME/window.THREE al
+// evaluarse (p. ej. TransformControls) y así se garantiza el orden correcto.
 const viewLoaders = {
   dashboard: () => import('@modules/dashboard/DashboardView').then((module) => module.DashboardView),
   projects: () => import('@modules/projects/ProjectsView').then((module) => module.ProjectsView),
   settings: () => import('@modules/settings/SettingsView').then((module) => module.SettingsView),
-  editor: () => import('@modules/editor/EditorView').then((module) => module.EditorView),
-  player: () => import('@modules/player/PlayerView').then((module) => module.PlayerView)
+  editor: async () => {
+    await ensureArLibraries();
+    const module = await import('@modules/editor/EditorView');
+    return module.EditorView;
+  },
+  player: async () => {
+    await ensureArLibraries();
+    const module = await import('@modules/player/PlayerView');
+    return module.PlayerView;
+  }
 };
 
 export class Router {
@@ -53,13 +67,23 @@ export class Router {
     store.set('currentRoute', route.path);
 
     const container = document.getElementById('main-content');
-    if (container) container.innerHTML = '';
+    if (container) {
+      // Fallback de Suspense: se muestra mientras se descarga el chunk de la
+      // vista (y, en Editor/Player, mientras cargan A-Frame y MindAR).
+      container.innerHTML = '<div class="loading">Cargando...</div>';
+    }
 
     let viewFactory;
     try {
       viewFactory = await loadView();
     } catch (error) {
       console.error('Error cargando la vista:', route.path, error);
+      if (navigationId === this.navigationId) {
+        const currentContainer = document.getElementById('main-content');
+        if (currentContainer) {
+          currentContainer.innerHTML = '<div class="loading loading--error">No se pudo cargar la vista. Revisa tu conexión e inténtalo de nuevo.</div>';
+        }
+      }
       return;
     }
 
@@ -70,7 +94,12 @@ export class Router {
     if (!targetContainer) return;
 
     targetContainer.innerHTML = '';
-    targetContainer.appendChild(viewFactory());
+    try {
+      targetContainer.appendChild(viewFactory());
+    } catch (error) {
+      console.error('Error inicializando la vista:', route.path, error);
+      targetContainer.innerHTML = '<div class="loading loading--error">No se pudo iniciar la vista. Revisa la consola e inténtalo de nuevo.</div>';
+    }
   }
 }
 export const router = new Router();

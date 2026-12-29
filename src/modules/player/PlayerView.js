@@ -13,6 +13,8 @@ import {
 } from '@utils/arAnimations';
 import { trackProjectScan } from '@utils/scanAnalytics';
 import { applyTextAppearance } from '@utils/arTexture';
+import { ensureArLibraries } from '@utils/arLibraries';
+import { getTargetReferenceUrl } from '@utils/mindarTargetCompiler';
 
 // Iconos del botón de sonido de los videos del Player (SVG en línea).
 const AUDIO_ICON_MUTED = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M11 5 6 9H3v6h3l5 4V5z"/><line x1="22" y1="9" x2="16" y2="15"/><line x1="16" y1="9" x2="22" y2="15"/></svg>';
@@ -82,6 +84,18 @@ const configureTransparentImage = (entity, textureFromEvent) => {
   texture.format = THREE.RGBAFormat;
   texture.needsUpdate = true;
 };
+
+// Estabilización de tracking del Player:
+//  - lerp/slerp de posición y rotación hacia la pose detectada por MindAR,
+//  - umbral mínimo de movimiento (evita micro-ajustes que causan vibración),
+//  - actualización de la pose cada 2 frames de tracking.
+const POSE_LERP_FACTOR = 0.4;
+const POSE_POSITION_THRESHOLD = 0.01;
+const POSE_ROTATION_THRESHOLD_DEG = 0.5;
+const POSE_UPDATE_FRAME_INTERVAL = 2;
+
+// Resolución mínima recomendada para la imagen de referencia del target.
+const MIN_TARGET_REFERENCE_SIDE = 800;
 
 export function PlayerView() {
   const container = createElement('div', {
@@ -235,6 +249,30 @@ export function PlayerView() {
     }
   };
 
+  // Calidad del Target: si la imagen de referencia asociada al .mind mide
+  // menos de 800×800 px, avisar de que el tracking puede ser inestable.
+  const validateTargetResolution = (targetSrc) => {
+    const referenceUrl = getTargetReferenceUrl(targetSrc);
+    if (!referenceUrl || typeof Image === 'undefined') return;
+
+    const img = new Image();
+    img.crossOrigin = 'anonymous';
+    img.onload = () => {
+      if (disposed) return;
+      const width = img.naturalWidth || 0;
+      const height = img.naturalHeight || 0;
+      if (width > 0 && height > 0 && (width < MIN_TARGET_REFERENCE_SIDE || height < MIN_TARGET_REFERENCE_SIDE)) {
+        console.warn(
+          `[CTI-AR] Target de baja resolución puede causar inestabilidad ` +
+          `(${width}×${height} px; se recomienda al menos ${MIN_TARGET_REFERENCE_SIDE}×${MIN_TARGET_REFERENCE_SIDE} px).`
+        );
+      }
+    };
+    // Si no existe imagen de referencia o falla su carga, no hay aviso.
+    img.onerror = () => {};
+    img.src = referenceUrl;
+  };
+
   const buildScene = (sceneData, targetSrc = DEFAULT_TARGET_SRC) => {
     if (disposed) return;
 
@@ -352,6 +390,91 @@ export function PlayerView() {
 
     const assetsRoot = scene.querySelector('a-assets');
     const targetRoot = scene.querySelector('#player-target-root');
+
+    // -------------------------------------------------------------------------
+    // Estabilización de la pose del target (anti-vibración)
+    // -------------------------------------------------------------------------
+    // MindAR actualiza la matriz del ancla en `updateWorldMatrix(rawMatrix)`.
+    // Envolvemos ese método para interpolar la pose (lerp/slerp 0.4), ignorar
+    // micro-movimientos (< 0.01 unidades o < 0.5°) y actualizar solo cada 2
+    // frames de tracking. La visibilidad y los eventos targetFound/targetLost
+    // siguen delegados en el método original de MindAR.
+    const installPoseStabilizer = () => {
+      if (disposed || !targetRoot) return;
+      const component = targetRoot.components && targetRoot.components['mindar-image-target'];
+      if (!component || component.__ctiPoseStabilized) return;
+      const originalUpdate = component.updateWorldMatrix;
+      if (typeof originalUpdate !== 'function') return;
+      const THREE = window.THREE || (window.AFRAME && window.AFRAME.THREE);
+      if (!THREE) return;
+
+      const smoothedPos = new THREE.Vector3();
+      const smoothedQuat = new THREE.Quaternion();
+      const smoothedScale = new THREE.Vector3(1, 1, 1);
+      const targetPos = new THREE.Vector3();
+      const targetQuat = new THREE.Quaternion();
+      const targetScale = new THREE.Vector3(1, 1, 1);
+      const smoothedMatrix = new THREE.Matrix4();
+      let hasSmoothedPose = false;
+      let trackingFrame = 0;
+
+      component.__ctiPoseStabilized = true;
+      component.updateWorldMatrix = function updateStabilizedWorldMatrix(rawMatrix) {
+        // Lógica original: visibilidad, eventos y matriz base de MindAR.
+        originalUpdate.call(this, rawMatrix);
+
+        if (disposed) return;
+        const object3D = this.el && this.el.object3D;
+        if (!object3D) return;
+
+        if (rawMatrix === null || rawMatrix === undefined) {
+          // Target perdido: reiniciar el suavizado para la próxima detección.
+          hasSmoothedPose = false;
+          trackingFrame = 0;
+          return;
+        }
+
+        trackingFrame += 1;
+        const shouldUpdate = !hasSmoothedPose
+          || (trackingFrame % POSE_UPDATE_FRAME_INTERVAL === 0);
+
+        if (shouldUpdate) {
+          object3D.matrix.decompose(targetPos, targetQuat, targetScale);
+
+          if (!hasSmoothedPose) {
+            smoothedPos.copy(targetPos);
+            smoothedQuat.copy(targetQuat);
+            smoothedScale.copy(targetScale);
+            hasSmoothedPose = true;
+            smoothedMatrix.compose(smoothedPos, smoothedQuat, smoothedScale);
+          } else {
+            const positionDelta = smoothedPos.distanceTo(targetPos);
+            const dot = Math.min(1, Math.max(-1, Math.abs(smoothedQuat.dot(targetQuat))));
+            const rotationDeltaDeg = THREE.MathUtils
+              ? THREE.MathUtils.radToDeg(2 * Math.acos(dot))
+              : (2 * Math.acos(dot) * 180) / Math.PI;
+
+            if (positionDelta > POSE_POSITION_THRESHOLD || rotationDeltaDeg > POSE_ROTATION_THRESHOLD_DEG) {
+              smoothedPos.lerp(targetPos, POSE_LERP_FACTOR);
+              smoothedQuat.slerp(targetQuat, POSE_LERP_FACTOR);
+              smoothedScale.copy(targetScale);
+              smoothedMatrix.compose(smoothedPos, smoothedQuat, smoothedScale);
+            }
+          }
+        }
+
+        // En los frames intermedios se conserva la última pose suavizada.
+        if (hasSmoothedPose) object3D.matrix.copy(smoothedMatrix);
+      };
+    };
+
+    targetRoot.addEventListener('componentinitialized', (event) => {
+      if (event && event.detail && event.detail.name === 'mindar-image-target') {
+        installPoseStabilizer();
+      }
+    });
+    scene.addEventListener('loaded', installPoseStabilizer, { once: true });
+    scene.addEventListener('renderstart', installPoseStabilizer, { once: true });
 
     // Mantener el overlay de estado hasta que A-Frame termine de inicializar
     container.appendChild(status);
@@ -758,9 +881,15 @@ export function PlayerView() {
 
   (async () => {
     try {
+      // A-Frame y MindAR se cargan de forma diferida (el Router ya los pidió
+      // antes de importar este módulo; aquí la promesa compartida es no-op).
+      await ensureArLibraries();
+      if (disposed) return;
+
       const project = await getProject(projectId);
       if (disposed) return;
       applySplashBranding(project);
+      validateTargetResolution(project.target_src || DEFAULT_TARGET_SRC);
       buildScene(
         project.scene_data,
         project.target_src || DEFAULT_TARGET_SRC

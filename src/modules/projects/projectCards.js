@@ -15,6 +15,7 @@ import {
   listProjectScans
 } from '@core/database';
 import { showToast } from '@utils/toast';
+import { ensureMindarLoaded } from '@utils/arLibraries';
 import {
   MINDAR_ONLINE_COMPILER_URL,
   buildMindFileName,
@@ -508,7 +509,26 @@ export const openTargetModal = (project, options = {}) => {
     onClick: async () => {
       if (compiling || !selectedFile) return;
 
+      // MindAR se carga de forma diferida solo cuando se necesita compilar.
+      generateBtn.disabled = true;
+      setStatus('Cargando compilador de MindAR...');
+      try {
+        await ensureMindarLoaded();
+      } catch (error) {
+        generateBtn.disabled = false;
+        if (!modal) return;
+        fallback.open = true;
+        setStatus(
+          'No se pudo cargar el compilador de MindAR (revisa tu conexión con el CDN). ' +
+          'Usa el compilador online de la guía inferior y sube el .mind desde Editor → Target AR.',
+          'error'
+        );
+        return;
+      }
+      if (!modal) return;
+
       if (!isMindarCompilerAvailable()) {
+        generateBtn.disabled = false;
         fallback.open = true;
         setStatus(
           'El compilador de MindAR no está disponible en esta página (revisa tu conexión con el CDN). ' +

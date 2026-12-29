@@ -20,8 +20,9 @@
 export const MINDAR_TRACKING = {
   filterMinCF: 0.001,
   filterBeta: 250,
-  warmupTolerance: 6,
-  missTolerance: 12
+  warmupTolerance: 5,
+  missTolerance: 12,
+  showStats: false
 };
 
 /**
@@ -132,6 +133,7 @@ export function buildMindarImageAttribute({ targetSrc, autoStart = false }) {
     `filterBeta: ${MINDAR_TRACKING.filterBeta}`,
     `warmupTolerance: ${MINDAR_TRACKING.warmupTolerance}`,
     `missTolerance: ${MINDAR_TRACKING.missTolerance}`,
+    `showStats: ${MINDAR_TRACKING.showStats ? 'true' : 'false'}`,
     // Siempre explícito: MindAR usa autoStart: true por defecto. El Editor lo
     // desactiva para poder arrancar la cámara solo cuando toca (y no en Preview).
     `autoStart: ${autoStart ? 'true' : 'false'}`
