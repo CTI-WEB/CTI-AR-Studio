@@ -7,8 +7,11 @@ import { buildMindarImageAttribute, limitMobileCameraResolution, isMobileDevice 
 import { teardownARScene, guardMindarResize } from '@utils/arTeardown';
 import {
   createAnimationRig,
+  ensureAnimationComponents,
   applyNativeAnimation,
   applyCssEffect,
+  applyCssEffectNativeAnimation,
+  hasNativeCssEffect,
   applyModelAnimation
 } from '@utils/arAnimations';
 import { trackProjectScan } from '@utils/scanAnalytics';
@@ -501,6 +504,55 @@ export function PlayerView() {
     let targetVisible = false;
     let visibleTargetEl = null;
 
+    // Entradas con animación para reaplicar cuando la escena A-Frame termina
+    // de cargar o cuando aparece el target (igual que en el Editor, las
+    // animaciones se aplican con la entidad ya conectada al DOM de A-Frame).
+    const animatedEntries = [];
+
+    const applyPlayerAnimations = (entry) => {
+      if (!entry || disposed) return;
+      const { entity, parts, visual, el } = entry;
+      if (!entity || !parts || !visual) return;
+
+      console.log('⚡ applyPlayerAnimations ejecutado para:', el && el.id, 'con efecto:', el && el.cssEffect);
+
+      const nativeEffect = hasNativeCssEffect(el && el.cssEffect);
+
+      console.log('🎬 Player renderizando elemento:', {
+        id: el && el.id,
+        type: el && el.type,
+        cssEffect: el && el.cssEffect,
+        animation: el && el.animation,
+        hasNativeEffect: nativeEffect
+      });
+
+      // Aplicar animación nativa del elemento (si tiene).
+      applyNativeAnimation(visual, el && el.animation, true);
+
+      // Aplicar efecto CSS como animación nativa A-Frame.
+      if (nativeEffect) {
+        console.log('✅ Aplicando efecto CSS nativo en Player:', el.cssEffect);
+        applyCssEffectNativeAnimation(visual, el.cssEffect, true);
+      } else {
+        applyCssEffectNativeAnimation(visual, '', false);
+        applyNativeAnimation(visual, el && el.animation, true);
+      }
+
+      // Aplicar clase CSS y puente (para efectos como blur).
+      applyCssEffect(entity, parts.cssLayer, el && el.cssEffect, true, visual);
+
+      // Forzar a A-Frame a reconocer/reiniciar el componente animation tras
+      // el cambio de atributo (necesario en el Player porque las entidades
+      // se crean antes de que la escena termine de inicializarse).
+      const animComponent = visual.components && visual.components.animation;
+      if (animComponent) {
+        try {
+          if (typeof animComponent.stop === 'function') animComponent.stop();
+          if (typeof animComponent.play === 'function') animComponent.play();
+        } catch (error) { /* noop */ }
+      }
+    };
+
     const renderAudioToggle = () => {
       if (!audioToggle) return;
 
@@ -681,6 +733,10 @@ export function PlayerView() {
       renderAudioToggle();
       renderAudioToast();
       syncVideoPlayback();
+
+      // Reaplicar y reiniciar las animaciones al encontrar el target.
+      console.log('🎯 Target encontrado, aplicando animaciones');
+      animatedEntries.forEach((entry) => applyPlayerAnimations(entry));
     });
 
     targetRoot.addEventListener('targetLost', (event) => {
@@ -727,10 +783,22 @@ export function PlayerView() {
     }
 
     elements.forEach(el => {
+      console.log('🔍 Creando elemento en Player:', {
+        id: el.id,
+        type: el.type,
+        cssEffect: el.cssEffect,
+        animation: el.animation
+      });
+
       // Raíz del elemento: transformación base (store). Las animaciones se
       // montan en capas hijas para no pelear con la posición/rotación/escala.
       const entity = document.createElement('a-entity');
       entity.classList.add('cti-element-root');
+      entity.setAttribute('data-id', String(el.id));
+      if (el.type === 'image') entity.classList.add('clickable');
+      // Tipo de elemento para que los efectos CSS (p. ej. blur en imágenes)
+      // sepan a qué materiales aplicarlos.
+      entity.dataset.elementType = String(el.type || '');
 
       const position = el.position || { x: 0, y: 0, z: 0.5 };
       const scale = el.scale || { x: 1, y: 1, z: 1 };
@@ -752,10 +820,6 @@ export function PlayerView() {
           }
         });
       }
-
-      // En el Player las animaciones CSS y nativas siempre están activas
-      applyNativeAnimation(parts.nativeLayer, el.animation, true);
-      applyCssEffect(entity, parts.cssLayer, el.cssEffect, true);
 
       if (el.type === 'box') {
         visual.setAttribute('color', el.color || '#FF0000');
@@ -876,7 +940,23 @@ export function PlayerView() {
       }
 
       targetRoot.appendChild(entity);
+
+      // Las animaciones se aplican DESPUÉS de configurar el contenido y de
+      // conectar la entidad al DOM de A-Frame. Aplicarlas antes de adjuntar
+      // hacía que A-Frame no inicializara el componente `animation` y por eso
+      // no se reproducían en el Player.
+      const entry = { entity, parts, visual, el };
+      animatedEntries.push(entry);
+      applyPlayerAnimations(entry);
     });
+
+    // Reaplicar cuando la escena A-Frame esté lista (el componente animation
+    // se inicializa al cargar la escena) y cada vez que aparece el target.
+    if (scene) {
+      scene.addEventListener('loaded', () => {
+        animatedEntries.forEach((entry) => applyPlayerAnimations(entry));
+      }, { once: true });
+    }
   };
 
   (async () => {
@@ -885,6 +965,11 @@ export function PlayerView() {
       // antes de importar este módulo; aquí la promesa compartida es no-op).
       await ensureArLibraries();
       if (disposed) return;
+
+      // A-Frame se carga de forma diferida después de importar este módulo:
+      // registrar aquí los componentes de animación (cti-css-anim, Lottie)
+      // antes de construir la escena.
+      ensureAnimationComponents();
 
       const project = await getProject(projectId);
       if (disposed) return;

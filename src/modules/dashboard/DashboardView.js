@@ -5,9 +5,7 @@ import { store } from '@core/Store';
 import { onViewCleanup } from '@core/lifecycle';
 import {
   listProjects,
-  getTemplates,
   getStorageUsage,
-  getProjectCount,
   importProjectFromZip,
   isSupabaseConfigured
 } from '@core/database';
@@ -84,7 +82,11 @@ export function DashboardView() {
     scansCountEl.textContent = totalScans.toLocaleString('es-ES');
   };
 
-  // Bienvenida
+  // Bienvenida + email del usuario autenticado
+  const currentUser = store.get('user');
+  const userEmail = currentUser && typeof currentUser.email === 'string'
+    ? currentUser.email
+    : '';
   const welcome = createElement('div', { classNames: ['dashboard-welcome'] });
   welcome.append(
     createElement('h2', {
@@ -94,6 +96,10 @@ export function DashboardView() {
     createElement('p', {
       classNames: ['dashboard-welcome__text'],
       content: 'Gestiona tus experiencias WebAR.'
+    }),
+    createElement('p', {
+      classNames: ['dashboard-welcome__session'],
+      content: userEmail ? `Sesión iniciada como ${userEmail}` : 'Sesión activa'
     })
   );
   content.appendChild(welcome);
@@ -264,7 +270,7 @@ export function DashboardView() {
     databaseHint.textContent = 'No se pudo consultar la tabla projects.';
   };
 
-  let usageRequestSeq = 0;
+  let storageRequestSeq = 0;
   let usageRefreshing = false;
 
   const setUsageRefreshing = (refreshing) => {
@@ -274,51 +280,51 @@ export function DashboardView() {
     refreshUsageBtn.setAttribute('aria-busy', usageRefreshing ? 'true' : 'false');
   };
 
-  // Actualiza los datos y fuerza un re-render del DOM del monitor de uso.
-  const renderUsageMonitor = (storageResult, countResult) => {
-    if (storageResult.status === 'fulfilled') renderStorageUsage(storageResult.value);
-    else renderStorageError(storageResult.reason);
-
-    if (countResult.status === 'fulfilled') renderProjectCount(countResult.value);
-    else renderProjectCountError(countResult.reason);
-
-    // Reinserta las tarjetas para forzar un re-render completo del monitor
-    // (mantiene referencias, listeners y el botón de refresco).
-    usageGrid.replaceChildren(storageCard, databaseCard);
-    if (!databaseCard.parentNode) usageGrid.appendChild(databaseCard);
-
+  const animateStorageRefresh = () => {
     storageCard.classList.remove('is-refreshing');
     void storageCard.offsetWidth;
     storageCard.classList.add('is-refreshing');
     window.setTimeout(() => storageCard.classList.remove('is-refreshing'), 500);
   };
 
-  const loadSystemUsage = async ({ manual = false } = {}) => {
+  // Única consulta de almacenamiento del Dashboard: getStorageUsage recorre
+  // las carpetas de los buckets en paralelo (no por proyecto en serie).
+  const loadStorageUsage = async () => {
     if (disposed) return;
-    const seq = ++usageRequestSeq;
+    const seq = ++storageRequestSeq;
 
-    if (manual || usageRefreshing) setUsageRefreshing(true);
+    const [storageResult] = await Promise.allSettled([getStorageUsage()]);
+    if (disposed || seq !== storageRequestSeq) return;
 
-    // getStorageUsage se ejecuta inmediatamente al iniciar el refresco.
-    const [storageResult, countResult] = await Promise.allSettled([
-      getStorageUsage(),
-      getProjectCount()
-    ]);
+    if (storageResult.status === 'fulfilled') renderStorageUsage(storageResult.value);
+    else renderStorageError(storageResult.reason);
 
-    if (disposed || seq !== usageRequestSeq) return;
+    animateStorageRefresh();
+  };
 
-    renderUsageMonitor(storageResult, countResult);
-    setUsageRefreshing(false);
+  // Refresco manual: recarga en paralelo la única consulta de proyectos y el
+  // uso de Storage. El contador de la tarjeta "Base de Datos" se deriva del
+  // mismo listado de proyectos (sin una consulta extra a `projects`).
+  const refreshUsage = async () => {
+    if (disposed) return;
+    setUsageRefreshing(true);
+    try {
+      await Promise.allSettled([
+        loadStorageUsage(),
+        loadProjects({ showLoading: false })
+      ]);
+    } finally {
+      if (!disposed) setUsageRefreshing(false);
+    }
   };
 
   const refreshUsageAfterDelete = () => {
     if (disposed) return Promise.resolve();
-    const pending = loadSystemUsage({ manual: true });
-    return pending && typeof pending.catch === 'function' ? pending.catch(() => {}) : pending;
+    return refreshUsage().catch(() => {});
   };
 
   refreshUsageBtn.addEventListener('click', () => {
-    void loadSystemUsage({ manual: true });
+    void refreshUsage();
   });
 
   // Sección inferior del Dashboard: estadísticas + proyectos recientes.
@@ -405,10 +411,26 @@ export function DashboardView() {
 
   const renderState = (message, type) => {
     projectsGrid.innerHTML = '';
-    projectsGrid.appendChild(createElement('div', {
-      classNames: ['state-message', `state-message--${type}`],
-      content: message
-    }));
+    const stateEl = createElement('div', {
+      classNames: ['state-message', `state-message--${type}`]
+    });
+
+    if (type === 'loading') {
+      // Spinner visible mientras se resuelve getUser() y la consulta de
+      // proyectos filtrada por user_id (evita mostrar estados con user nulo).
+      stateEl.setAttribute('role', 'status');
+      stateEl.setAttribute('aria-live', 'polite');
+      const spinner = createElement('span', {
+        classNames: ['state-message__spinner'],
+        attributes: { 'aria-hidden': 'true' }
+      });
+      const text = createElement('span', { content: message });
+      stateEl.append(spinner, text);
+    } else {
+      stateEl.textContent = message;
+    }
+
+    projectsGrid.appendChild(stateEl);
   };
 
   const renderProjects = () => {
@@ -462,29 +484,24 @@ export function DashboardView() {
     });
   };
 
-  const loadProjects = async () => {
+  // Una sola consulta a `projects` abastece proyectos, plantillas y contador.
+  const loadProjects = async ({ showLoading = true } = {}) => {
     if (disposed) return;
-    renderState('Cargando proyectos...', 'loading');
+    if (showLoading) {
+      // Estado de carga (spinner) mientras se resuelve el usuario autenticado
+      // y se ejecuta la consulta filtrada por user_id.
+      renderState('Cargando proyectos...', 'loading');
+      projectsHint.textContent = 'Cargando...';
+    }
 
     try {
-      const [projectsResult, templatesResult] = await Promise.allSettled([
-        listProjects(),
-        getTemplates()
-      ]);
+      // listProjects() obtiene primero el usuario con supabase.auth.getUser()
+      // y solo después consulta .eq('user_id', user.id).
+      const rows = await listProjects();
       if (disposed) return;
 
-      if (projectsResult.status !== 'fulfilled') {
-        throw projectsResult.reason;
-      }
-
-      projects = Array.isArray(projectsResult.value) ? projectsResult.value : [];
-
-      if (templatesResult.status === 'fulfilled') {
-        templates = Array.isArray(templatesResult.value) ? templatesResult.value : [];
-      } else {
-        console.warn('No se pudieron cargar las plantillas:', templatesResult.reason);
-        templates = [];
-      }
+      projects = Array.isArray(rows) ? rows : [];
+      templates = projects.filter(project => Boolean(project.is_template));
 
       // Sincronizar el store con el listado cargado
       store.set('projects', projects.map(project => ({
@@ -496,6 +513,7 @@ export function DashboardView() {
       renderStats();
       renderProjects();
       renderTemplates();
+      renderProjectCount(projects.length);
     } catch (error) {
       if (disposed) return;
       console.error('Error cargando proyectos desde Supabase:', error);
@@ -504,6 +522,7 @@ export function DashboardView() {
       store.set('projects', []);
       renderStats();
       renderTemplates();
+      renderProjectCountError(error);
       projectsHint.textContent = 'Error al cargar';
       renderState(
         isSupabaseConfigured
@@ -561,8 +580,7 @@ export function DashboardView() {
       if (disposed) return;
       console.log('Proyecto importado desde ZIP:', created && created.id);
       showToast('Proyecto importado exitosamente');
-      await loadProjects();
-      if (!disposed) void loadSystemUsage({ manual: true });
+      if (!disposed) await refreshUsage();
     } catch (error) {
       console.error('Error importando el proyecto:', error);
       if (!disposed) {
@@ -579,14 +597,16 @@ export function DashboardView() {
     disposed = true;
   });
 
-  // Cargar los proyectos al entrar en la vista y, en paralelo, el monitor
-  // de recursos. El monitor solo se consulta una vez por carga del Dashboard.
-  loadSystemUsage();
+  // Cargar los proyectos (una sola consulta a `projects`) y, en paralelo, el
+  // uso de Storage. No se consulta Storage por cada proyecto.
+  loadStorageUsage();
   loadProjects();
 
   return View({
     title: 'Dashboard',
-    description: 'Resumen de tu actividad',
+    description: userEmail
+      ? `Resumen de tu actividad · ${userEmail}`
+      : 'Resumen de tu actividad',
     content: content,
     actions: [
       importBtn,

@@ -25,19 +25,12 @@
 }
 
 .sidebar__logo {
-  display: flex;
+  display: block;
   flex-shrink: 0;
-  align-items: center;
-  justify-content: center;
-  width: 44px;
+  width: auto;
   height: 44px;
-  border-radius: var(--radius-xl);
-  background: linear-gradient(135deg, var(--color-primary), var(--color-secondary));
-  color: var(--color-on-primary);
-  font-size: var(--font-size-lg);
-  font-weight: var(--font-weight-bold);
-  letter-spacing: 0.02em;
-  box-shadow: var(--neu-shadow-raised-sm), 0 6px 16px var(--accent-border);
+  max-width: 160px;
+  object-fit: contain;
 }
 
 .sidebar__title {

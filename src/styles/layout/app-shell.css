@@ -144,18 +144,103 @@
   transform: scale(0.96);
 }
 
+.header__user-menu {
+  position: relative;
+}
+
 .header__user {
   display: flex;
   align-items: center;
   gap: var(--space-3);
   padding: var(--space-1) var(--space-3) var(--space-1) var(--space-1);
+  border: 0;
   border-radius: var(--radius-full);
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
   cursor: pointer;
   transition: background-color 0.2s ease;
 }
 
-.header__user:hover {
+.header__user:hover,
+.header__user.is-open {
   background: var(--accent-soft);
+}
+
+.header__user:focus-visible {
+  outline: 2px solid var(--color-primary);
+  outline-offset: 2px;
+}
+
+.header__user-info {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  min-width: 0;
+}
+
+/* Menú desplegable del usuario (absolute, blanco, sombra, redondeado) */
+.header__user-dropdown {
+  position: absolute;
+  top: 100%;
+  right: 0;
+  z-index: 120;
+  min-width: 240px;
+  max-width: min(320px, calc(100vw - 2rem));
+  margin-top: 0.5rem;
+  padding: 0.5rem 0;
+  background: #ffffff;
+  border: 1px solid #e5e7eb;
+  border-radius: 0.5rem;
+  box-shadow: 0 20px 25px -5px rgba(0, 0, 0, 0.18), 0 8px 10px -6px rgba(0, 0, 0, 0.12);
+  color: #111827;
+  text-align: left;
+}
+
+.header__user-dropdown[hidden] {
+  display: none;
+}
+
+.header__user-dropdown-email {
+  padding: 0.55rem 1rem;
+  font-size: var(--font-size-sm);
+  color: #6b7280;
+  overflow-wrap: anywhere;
+  cursor: default;
+  user-select: text;
+}
+
+.header__user-dropdown-divider {
+  height: 0;
+  margin: 0.25rem 0;
+  border-top: 1px solid #e5e7eb;
+}
+
+.header__user-dropdown-logout {
+  display: block;
+  width: 100%;
+  padding: 0.6rem 1rem;
+  border: 0;
+  background: transparent;
+  color: #dc2626;
+  font: inherit;
+  font-size: var(--font-size-sm);
+  font-weight: var(--font-weight-semibold);
+  text-align: left;
+  cursor: pointer;
+  transition: background-color 0.15s ease;
+}
+
+.header__user-dropdown-logout:hover,
+.header__user-dropdown-logout:focus-visible {
+  background: #fef2f2;
+  outline: none;
+}
+
+.header__user-dropdown-logout:disabled {
+  opacity: 0.6;
+  cursor: wait;
 }
 
 .header__user-avatar {
@@ -400,7 +485,7 @@
 }
 
 @media (max-width: 560px) {
-  .header__user > div:last-child {
+  .header__user-info {
     display: none;
   }
 }

@@ -22,6 +22,8 @@ import {
   createAnimationRig,
   applyNativeAnimation,
   applyCssEffect,
+  applyCssEffectNativeAnimation,
+  hasNativeCssEffect,
   applyModelAnimation,
   cleanupAnimationTree
 } from '@utils/arAnimations';
@@ -1263,6 +1265,23 @@ export function EditorView() {
       editorActions.selectElement(nextId);
     }
 
+    // Debug de selección de videos: confirma id, object3D y disponibilidad
+    // de la malla del plano de video (necesaria para el gizmo de escala).
+    const selectedEl = (store.get('editorElements') || []).find(el => String(el.id) === nextId);
+    if (selectedEl && selectedEl.type === 'video') {
+      const videoEntity = rootEl.querySelector('a-video') || rootEl.querySelector('.cti-visual') || rootEl;
+      const videoMesh = typeof videoEntity.getObject3D === 'function'
+        ? videoEntity.getObject3D('mesh')
+        : null;
+      console.log('Video clicked', videoEntity);
+      console.log('[Video select]', {
+        id: videoEntity.id || rootEl.id,
+        object3D: videoEntity.object3D,
+        hasMesh: Boolean(videoMesh),
+        mesh: videoMesh
+      });
+    }
+
     // Tocar un elemento bloquea la cámara de inmediato (fondo estático).
     lockCameraControls('selection');
   };
@@ -1345,7 +1364,7 @@ export function EditorView() {
       <a-scene mindar-image="${buildMindarImageAttribute({ targetSrc: currentTargetSrc, autoStart: false })}" embedded renderer="antialias: ${antialias}; alpha: true; colorManagement: true; powerPreference: high-performance;" vr-mode-ui="enabled: false">
         <a-assets></a-assets>
         <a-camera position="0 0 0" look-controls="enabled: false">
-          <a-entity cursor="rayOrigin: mouse; fuse: false" raycaster="objects: .editable"></a-entity>
+          <a-entity cursor="rayOrigin: mouse; fuse: false" raycaster="objects: .editable, .clickable"></a-entity>
         </a-camera>
         <a-entity id="target-root" mindar-image-target="targetIndex: 0"></a-entity>
         <a-entity id="preview-root" visible="false"></a-entity>
@@ -1443,18 +1462,41 @@ export function EditorView() {
     const id = String(el.id);
     const root = document.createElement('a-entity');
     root.setAttribute('id', id);
-    root.classList.add('editable', 'cti-element-root');
+    root.setAttribute('data-id', id);
+    // `.clickable` es el alias explícito de selección directa que comparten
+    // todos los elementos (incluidos videos) con el raycaster del cursor.
+    root.classList.add('editable', 'clickable', 'cti-element-root');
+    // Tipo de elemento para que los efectos CSS (p. ej. blur en imágenes)
+    // sepan a qué materiales aplicarlos.
+    root.dataset.elementType = String(el.type || '');
     root.__editorProps = {};
-    root.addEventListener('click', (event) => {
-      event.stopPropagation();
+
+    const selectFromPointer = (event) => {
+      if (event && typeof event.stopPropagation === 'function') event.stopPropagation();
       // Ignorar el click que A-Frame emite al soltar el ratón sobre un
       // objeto que estaba debajo del gizmo durante un arrastre.
       if (isGizmoClickBlocked()) return;
       applySceneSelection(root);
-    });
+    };
+    root.addEventListener('click', selectFromPointer);
 
     const visual = document.createElement(TAG_BY_TYPE[el.type] || 'a-entity');
-    visual.classList.add('editable', 'cti-visual');
+    visual.classList.add('editable', 'clickable', 'cti-visual');
+    // Las entidades de video (a-video) y cualquier entidad con material de
+    // video se seleccionan igual que las imágenes: el raycaster propio del
+    // canvas las intersecta y estos listeners cubren también el cursor de
+    // A-Frame cuando el evento llega directamente a la entidad visual.
+    visual.addEventListener('click', (event) => {
+      if (String(el.type) === 'video') console.log('Video clicked', visual);
+      selectFromPointer(event);
+    });
+    visual.addEventListener('mousedown', (event) => {
+      // En Modo Preview el arrastre del gizmo tiene prioridad; la selección
+      // se resuelve con el clic del canvas al soltar.
+      if (isPreview) return;
+      if (String(el.type) === 'video') console.log('Video clicked', visual);
+      selectFromPointer(event);
+    });
     const parts = createAnimationRig(root, visual);
     root.__editorParts = parts;
     return root;
@@ -1508,9 +1550,9 @@ export function EditorView() {
     const elements = store.get('editorElements') || [];
     const activeIds = new Set();
     const existing = new Map();
-    // Las animaciones CSS y nativas solo se reproducen en Modo Preview
-    // (en el Player siempre están activas). Lottie se renderiza siempre.
-    const animationsActive = isPreview;
+    // Las animaciones se reproducen inmediatamente en el Editor (igual que en
+    // el Player) al elegir un efecto en el Inspector, sin esperar al Preview.
+    const animationsActive = true;
 
     Array.from(root.children).forEach(child => {
       if (child.id) existing.set(child.id, child);
@@ -1538,7 +1580,8 @@ export function EditorView() {
       const isDraggingGizmo = Boolean(
         gizmoControls
         && gizmoControls.dragging
-        && gizmoControls.object === entity.object3D
+        && (gizmoControls.object === entity.object3D
+          || gizmoControls.object === gizmoComponent.targetObject)
       );
 
       if (!isDraggingGizmo) {
@@ -1547,10 +1590,17 @@ export function EditorView() {
         setVec3(entity, 'rotation', el.rotation || { x: 0, y: 0, z: 0 });
       }
 
-      // Animaciones: capa nativa A-Frame + puente de efecto CSS
+      // Animaciones: idénticas para todos los tipos (texto, imagen PNG, etc.).
+      // El atributo nativo `animation` se aplica sobre la entidad visual
+      // (a-plane/a-image/a-text) y la clase .anim-* sobre la raíz y la visual.
       if (parts) {
-        applyNativeAnimation(parts.nativeLayer, el.animation, animationsActive);
-        applyCssEffect(entity, parts.cssLayer, el.cssEffect, animationsActive);
+        if (animationsActive && hasNativeCssEffect(el.cssEffect)) {
+          applyCssEffectNativeAnimation(visual, el.cssEffect, true);
+        } else {
+          applyCssEffectNativeAnimation(visual, '', false);
+          applyNativeAnimation(visual, el.animation, animationsActive);
+        }
+        applyCssEffect(entity, parts.cssLayer, el.cssEffect, animationsActive, visual);
       }
 
       if (el.type === 'box') {
@@ -1626,6 +1676,11 @@ export function EditorView() {
       if (el.type !== 'image' && el.type !== 'video') return;
 
       const isVideo = el.type === 'video';
+      if (isVideo) {
+        // Refuerzo explícito: a-video siempre es seleccionable directamente.
+        visual.classList.add('clickable');
+        visual.setAttribute('data-clickable', 'true');
+      }
       const assetId = `asset-${id}`;
       let asset = assetsRoot.querySelector(`#${assetId}`);
       let srcChanged = false;
@@ -1730,6 +1785,35 @@ export function EditorView() {
   const GIZMO_SIZE = DEFAULT_GIZMO_SIZE;
   let activeGizmoEntity = null;
   let activeGizmoHandler = null;
+  let videoMeshRetryTimer = 0;
+
+  const clearVideoMeshRetry = () => {
+    if (videoMeshRetryTimer) {
+      window.clearTimeout(videoMeshRetryTimer);
+      videoMeshRetryTimer = 0;
+    }
+  };
+
+  /**
+   * Devuelve la malla del plano de video (a-video > mesh). El gizmo de los
+   * videos debe adjuntarse a esta malla, nunca al object3D padre. Devuelve
+   * null mientras A-Frame aún no ha creado la malla.
+   */
+  const resolveVideoGizmoMesh = (entity) => {
+    if (!entity) return null;
+    const candidates = [
+      entity,
+      entity.querySelector('a-video'),
+      entity.querySelector('.cti-visual')
+    ];
+    for (let i = 0; i < candidates.length; i += 1) {
+      const candidate = candidates[i];
+      if (!candidate || typeof candidate.getObject3D !== 'function') continue;
+      const mesh = candidate.getObject3D('mesh');
+      if (mesh) return mesh;
+    }
+    return null;
+  };
 
   // En móvil el gizmo 3D crece un 50% para facilitar el arrastre táctil.
   const getGizmoSize = () => (
@@ -2229,9 +2313,12 @@ export function EditorView() {
     const handler = activeGizmoHandler;
     activeGizmoEntity = null;
     activeGizmoHandler = null;
+    clearVideoMeshRetry();
 
     if (sceneEl) sceneEl.__ctiGizmoDragging = false;
     if (!entity) return;
+    entity.__ctiGizmoWaitBound = false;
+    entity.__ctiGizmoMeshRetries = 0;
 
     if (handler) {
       try { entity.removeEventListener('object3DUpdated', handler); } catch (error) { /* noop */ }
@@ -2278,6 +2365,67 @@ export function EditorView() {
       detachGizmo();
     }
 
+    // En videos, el gizmo se adjunta SIEMPRE a la malla del plano de video
+    // (a-video.getObject3D('mesh')), nunca al object3D padre. Si la malla aún
+    // no existe, se espera a que A-Frame la cree (eventos + reintento corto)
+    // y no se muestra el gizmo hasta entonces.
+    const selectedEl = (store.get('editorElements') || []).find(
+      el => String(el.id) === String(entity.id)
+    );
+    const isVideoElement = Boolean(selectedEl && selectedEl.type === 'video');
+    let videoMesh = null;
+    if (isVideoElement) {
+      videoMesh = resolveVideoGizmoMesh(entity);
+      entity.__ctiGizmoTargetObject = videoMesh || null;
+
+      if (!videoMesh) {
+        // Retirar cualquier gizmo previo (p. ej. adjuntado a la raíz antes de
+        // que existiera la malla) para no dejar handles sobre el padre.
+        if (activeGizmoEntity === entity) {
+          detachGizmo();
+        } else {
+          clearVideoMeshRetry();
+        }
+
+        if (!entity.__ctiGizmoWaitBound) {
+          entity.__ctiGizmoWaitBound = true;
+          const videoEntity = entity.querySelector('a-video') || entity.querySelector('.cti-visual') || entity;
+          const onVideoMeshReady = () => {
+            entity.__ctiGizmoWaitBound = false;
+            if (disposed) return;
+            if (String(store.get('selectedElementId')) !== String(entity.id)) return;
+            syncGizmo();
+          };
+          videoEntity.addEventListener('object3dset', onVideoMeshReady, { once: true });
+          videoEntity.addEventListener('loaded', onVideoMeshReady, { once: true });
+        }
+
+        // Respaldo por si los eventos ya se emitieron antes de seleccionar.
+        entity.__ctiGizmoMeshRetries = (entity.__ctiGizmoMeshRetries || 0) + 1;
+        if (entity.__ctiGizmoMeshRetries <= 120) {
+          clearVideoMeshRetry();
+          videoMeshRetryTimer = window.setTimeout(() => {
+            videoMeshRetryTimer = 0;
+            if (disposed) return;
+            if (String(store.get('selectedElementId')) !== String(entity.id)) return;
+            if (!entity.isConnected) return;
+            syncGizmo();
+          }, 50);
+        }
+        renderGizmoPanel();
+        return;
+      }
+
+      clearVideoMeshRetry();
+      entity.__ctiGizmoWaitBound = false;
+      entity.__ctiGizmoMeshRetries = 0;
+    } else {
+      clearVideoMeshRetry();
+      entity.__ctiGizmoWaitBound = false;
+      entity.__ctiGizmoMeshRetries = 0;
+      entity.__ctiGizmoTargetObject = null;
+    }
+
     const mode = getTransformMode();
     const gizmoSize = getGizmoSize();
     const component = entity.components && entity.components['transform-controls'];
@@ -2314,6 +2462,14 @@ export function EditorView() {
     }
     if (component.data && Math.abs(Number(component.data.size) - gizmoSize) > 1e-6) {
       entity.setAttribute('transform-controls', 'size', gizmoSize);
+    }
+
+    // La malla del video puede cambiar (recarga del asset): reenganchar el
+    // gizmo a la malla actual sin recrear el componente.
+    if (isVideoElement
+      && typeof component.reattachTarget === 'function'
+      && component.targetObject !== videoMesh) {
+      component.reattachTarget();
     }
 
     renderGizmoPanel();

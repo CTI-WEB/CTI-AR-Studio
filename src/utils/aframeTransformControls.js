@@ -48,7 +48,11 @@ const componentDefinition = {
     }
 
     const controls = new TransformControls(camera, domElement);
-    controls.setMode(normalizeMode(this.data.mode));
+    const initialMode = normalizeMode(this.data.mode);
+    controls.setMode(initialMode);
+    if (initialMode === 'scale') {
+      console.log('Scale mode activated', controls.mode);
+    }
     controls.setSpace(this.data.space === 'local' ? 'local' : 'world');
     const size = Number(this.data.size);
     controls.setSize(Number.isFinite(size) && size > 0 ? size : DEFAULT_GIZMO_SIZE);
@@ -61,9 +65,82 @@ const componentDefinition = {
     document.addEventListener('visibilitychange', this.onVisibilityChange);
 
     sceneEl.object3D.add(controls);
-    controls.attach(this.el.object3D);
+    controls.attach(this.resolveTarget());
 
     this.controls = controls;
+    this.targetObject = controls.object || null;
+  },
+
+  /**
+   * Objeto al que se adjunta el gizmo. Por defecto es el object3D de la
+   * entidad raíz; en videos el Editor expone la malla del plano de video en
+   * `__ctiGizmoTargetObject` para adjuntarlo directamente a esa malla.
+   */
+  resolveTarget() {
+    return (this.el && this.el.__ctiGizmoTargetObject) || this.el.object3D;
+  },
+
+  isMeshTarget() {
+    return Boolean(this.controls && this.targetObject && this.targetObject !== this.el.object3D);
+  },
+
+  reattachTarget() {
+    const controls = this.controls;
+    if (!controls || controls.dragging) return;
+    const target = this.resolveTarget();
+    if (!target || controls.object === target) return;
+    try { controls.detach(); } catch (error) { /* noop */ }
+    controls.attach(target);
+    controls.axis = null;
+    this.targetObject = target;
+    this.resetMeshTarget();
+  },
+
+  resetMeshTarget() {
+    if (!this.isMeshTarget()) return;
+    const target = this.targetObject;
+    if (!target) return;
+    target.position.set(0, 0, 0);
+    target.quaternion.identity();
+    target.scale.set(1, 1, 1);
+    target.updateMatrix();
+  },
+
+  /**
+   * En videos el gizmo manipula la malla hija (targetObject) mientras la
+   * entidad raíz conserva la transformación del store. Al iniciar el arrastre
+   * se guarda la base de la raíz; al soltar se compone base × delta de la
+   * malla, se aplica a la raíz y se devuelve la malla a identidad. Así la
+   * escala del video (scale="x y z") se actualiza sin dobles transformaciones.
+   */
+  commitMeshTargetDrag() {
+    if (!this.isMeshTarget()) return;
+    const base = this.dragRootBase;
+    const rootObject = this.el.object3D;
+    const target = this.targetObject;
+    this.dragRootBase = null;
+    if (!base || !rootObject || !target) {
+      this.resetMeshTarget();
+      return;
+    }
+
+    const THREE = window.THREE || (window.AFRAME && window.AFRAME.THREE);
+    if (!THREE) return;
+
+    const baseMatrix = new THREE.Matrix4().compose(base.position, base.quaternion, base.scale);
+    const deltaMatrix = new THREE.Matrix4().compose(target.position, target.quaternion, target.scale);
+    const resultMatrix = new THREE.Matrix4().multiplyMatrices(baseMatrix, deltaMatrix);
+
+    const newPosition = new THREE.Vector3();
+    const newQuaternion = new THREE.Quaternion();
+    const newScale = new THREE.Vector3();
+    resultMatrix.decompose(newPosition, newQuaternion, newScale);
+
+    rootObject.position.copy(newPosition);
+    rootObject.quaternion.copy(newQuaternion);
+    rootObject.scale.copy(newScale);
+    rootObject.updateMatrix();
+    this.resetMeshTarget();
   },
 
   update(oldData) {
@@ -71,8 +148,12 @@ const componentDefinition = {
     if (!controls) return;
 
     if (!oldData || oldData.mode !== this.data.mode) {
-      controls.setMode(normalizeMode(this.data.mode));
+      const mode = normalizeMode(this.data.mode);
+      controls.setMode(mode);
       controls.axis = null;
+      if (mode === 'scale') {
+        console.log('Scale mode activated', controls.mode);
+      }
     }
 
     if (!oldData || oldData.space !== this.data.space) {
@@ -93,6 +174,11 @@ const componentDefinition = {
   emitObjectUpdate() {
     const object = this.el.object3D;
     if (!object) return;
+
+    // En videos el mesh ya se ha compuesto sobre la raíz antes de emitir.
+    if (this.isMeshTarget() && !this.dragRootBase) {
+      this.resetMeshTarget();
+    }
 
     const radToDeg = window.THREE && window.THREE.MathUtils
       ? window.THREE.MathUtils.radToDeg
@@ -118,6 +204,9 @@ const componentDefinition = {
   },
 
   onObjectChange() {
+    // Mientras se arrastra un video, la malla hija es la que cambia; el store
+    // se actualiza al soltar (dragging-changed) con la transform ya compuesta.
+    if (this.isMeshTarget() && this.controls && this.controls.dragging) return;
     this.emitObjectUpdate();
   },
 
@@ -222,10 +311,24 @@ const componentDefinition = {
     }
 
     if (dragging) {
+      if (this.isMeshTarget()) {
+        const rootObject = this.el.object3D;
+        const THREE = window.THREE || (window.AFRAME && window.AFRAME.THREE);
+        this.dragRootBase = rootObject && THREE
+          ? {
+            position: rootObject.position.clone(),
+            quaternion: rootObject.quaternion.clone(),
+            scale: rootObject.scale.clone()
+          }
+          : null;
+        this.resetMeshTarget();
+      }
       this.lockLookControls();
       return;
     }
 
+    // En videos: componer el delta de la malla sobre la base de la raíz.
+    this.commitMeshTargetDrag();
     this.restoreLookControls();
 
     // Emitir el estado final con dragging=false para que la escena aplique
@@ -274,6 +377,10 @@ const componentDefinition = {
     controls.removeEventListener('dragging-changed', this.onDraggingChanged);
 
     try { controls.cancelDrag(); } catch (error) { /* noop */ }
+    // Si se retira el gizmo a mitad de un arrastre de video, descartar el
+    // delta de la malla (la raíz conserva la transformación del store).
+    this.dragRootBase = null;
+    this.resetMeshTarget();
     try { controls.detach(); } catch (error) { /* noop */ }
     try { controls.enabled = false; } catch (error) { /* noop */ }
 

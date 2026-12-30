@@ -5,9 +5,14 @@ import { onViewCleanup } from '@core/lifecycle';
 import {
   editorActions,
   getProjectIdFromUrl,
-  clampTargetReferenceOpacity
+  clampTargetReferenceOpacity,
+  saveProject
 } from './store/editorStore';
 import { uploadAssetFile } from '@core/database';
+import {
+  applyCssEffectNativeAnimation,
+  hasNativeCssEffect
+} from '@utils/arAnimations';
 import {
   CSS_EFFECT_OPTIONS,
   DEFAULT_ANIMATION_TO,
@@ -1323,9 +1328,61 @@ export function ElementInspector() {
       }));
     });
     cssSelect.value = element.cssEffect || '';
-    cssSelect.addEventListener('change', () => {
+
+    const handleEffectChange = (effectClass) => {
+      console.log('Efecto seleccionado:', effectClass);
+
       const now = getElement();
-      editorActions.updateElement(now.id, { cssEffect: cssSelect.value });
+      if (!now) {
+        console.error('❌ No hay elemento seleccionado para aplicar el efecto CSS');
+        return;
+      }
+
+      const selectedValue = effectClass || '';
+
+      // 1. Actualizar estado local del elemento (inmutable en el store).
+      now.cssEffect = selectedValue;
+      editorActions.updateElement(now.id, { cssEffect: selectedValue });
+
+      // 2. Aplicar clase a la entidad 3D (raíz con data-id del elemento) y
+      //    la animación nativa A-Frame equivalente sobre la entidad visual
+      //    para que el efecto se renderice en WebGL.
+      const entity = document.querySelector(`[data-id="${now.id}"]`);
+      if (entity) {
+        const currentClasses = entity.className || entity.getAttribute('class') || '';
+        const cleanClasses = currentClasses
+          .split(/\s+/)
+          .filter((c) => c && !c.startsWith('anim-'))
+          .join(' ');
+        const finalClass = selectedValue
+          ? `${cleanClasses} ${selectedValue}`.trim()
+          : cleanClasses;
+        entity.setAttribute('class', finalClass);
+
+        const visual = entity.querySelector('.cti-visual') || entity;
+        if (visual) {
+          if (hasNativeCssEffect(selectedValue)) {
+            applyCssEffectNativeAnimation(visual, selectedValue, true);
+          } else {
+            applyCssEffectNativeAnimation(visual, '', false);
+          }
+        }
+        console.log('✅ Clase aplicada:', finalClass);
+      } else {
+        console.error('❌ Entidad no encontrada con data-id:', now.id);
+      }
+
+      // Diagnóstico: entidades de la escena que tienen data-id.
+      console.log('Entidades en escena:', document.querySelectorAll('[data-id]'));
+
+      // 3. Guardar en Supabase (onUpdateElement -> saveProject -> scene_data).
+      saveProject().catch((error) => {
+        console.error('❌ Error al guardar:', error);
+      });
+    };
+
+    cssSelect.addEventListener('change', (event) => {
+      handleEffectChange(event && event.target ? event.target.value : cssSelect.value);
     });
     cssField.appendChild(cssSelect);
     cssSection.appendChild(cssField);

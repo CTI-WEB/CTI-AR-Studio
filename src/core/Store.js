@@ -36,6 +36,9 @@ export const store = new Store({
   theme: localStorage.getItem('cti-ar-theme') || 'light',
   currentRoute: window.location.hash.slice(1) || '/dashboard',
   sidebarOpen: false,
+  // Sesión de Supabase Auth (se restaura al cargar la app).
+  user: null,
+  authInitialized: false,
   projects: [
     { id: 1, name: 'Demo Restaurante', date: '2026-12-10' },
     { id: 2, name: 'Catálogo Inmobiliario', date: '2026-12-12' },

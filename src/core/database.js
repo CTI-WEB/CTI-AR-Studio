@@ -71,6 +71,82 @@ function isMissingFunctionError(error) {
     || message.includes('record_project_scan');
 }
 
+// PostgREST/PostgreSQL devuelven estos códigos cuando una columna aún no
+// existe (p. ej. si falta ejecutar una migración SQL).
+function isMissingColumnError(error, columnName = '') {
+  const code = String(error && error.code || '').toUpperCase();
+  const message = String(error && (error.message || error.details || error.hint) || '').toLowerCase();
+
+  const isMissing = code === '42703'
+    || code === 'PGRST204'
+    || message.includes('schema cache')
+    || (message.includes('column') && message.includes('does not exist'));
+
+  if (!isMissing) return false;
+  if (!columnName) return true;
+  return message.includes(columnName.toLowerCase()) || code === '42703' || code === 'PGRST204';
+}
+
+// Marca de URL pública de Supabase Storage (assets/targets subidos).
+const STORAGE_OBJECT_MARKER = '/storage/v1/object/';
+
+// Indica si un valor (p. ej. scene_data) referencia algún archivo almacenado
+// en Supabase Storage.
+function containsStoredAsset(value) {
+  if (value === null || value === undefined) return false;
+  try {
+    const serialized = typeof value === 'string' ? value : JSON.stringify(value);
+    return typeof serialized === 'string' && serialized.includes(STORAGE_OBJECT_MARKER);
+  } catch (error) {
+    return false;
+  }
+}
+
+/**
+ * Actualiza `projects.has_assets` sin bloquear la operación principal. Si la
+ * columna todavía no existe (migración pendiente) se ignora el error.
+ */
+async function markProjectHasAssets(projectId, hasAssets = true) {
+  if (!projectId) return;
+  try {
+    const { error } = await getClient()
+      .from(TABLES.projects)
+      .update({ has_assets: Boolean(hasAssets) })
+      .eq('id', projectId);
+
+    if (error && !isMissingColumnError(error, 'has_assets')) {
+      console.warn('[markProjectHasAssets] No se pudo actualizar has_assets:', error);
+    }
+  } catch (error) {
+    if (!isMissingColumnError(error, 'has_assets')) {
+      console.warn('[markProjectHasAssets] No se pudo actualizar has_assets:', error);
+    }
+  }
+}
+
+// Inserta un proyecto con has_assets; si la columna aún no existe reintenta
+// sin ella para no romper la creación.
+async function insertProjectRow(client, payload) {
+  let { data, error } = await client
+    .from(TABLES.projects)
+    .insert(payload)
+    .select()
+    .single();
+
+  if (error && Object.prototype.hasOwnProperty.call(payload, 'has_assets') && isMissingColumnError(error, 'has_assets')) {
+    const fallback = { ...payload };
+    delete fallback.has_assets;
+    ({ data, error } = await client
+      .from(TABLES.projects)
+      .insert(fallback)
+      .select()
+      .single());
+  }
+
+  if (error) throw error;
+  return data;
+}
+
 async function uploadToStorage(bucket, file, projectId) {
   const client = getClient();
   const safeName = file.name.replace(/[^a-zA-Z0-9._-]/g, '_');
@@ -100,15 +176,34 @@ function getClient() {
 }
 
 /**
+ * Obtiene el usuario autenticado actual desde Supabase Auth.
+ * Lanza un error si no hay sesión para evitar consultas con user nulo.
+ */
+export async function getAuthenticatedUser() {
+  const client = getClient();
+  const { data: authData, error: authError } = await client.auth.getUser();
+  const user = authData && authData.user;
+  console.log('UID del usuario actual:', user?.id);
+
+  if (authError) throw authError;
+  if (!user || !user.id) {
+    throw new Error('No hay un usuario autenticado. Inicia sesión para ver tus proyectos.');
+  }
+  return user;
+}
+
+/**
  * Crea un proyecto nuevo.
  * @param {string} name
  * @param {Array} sceneData
  * @returns {Promise<object>} Registro creado (incluye id, created_at, etc.)
  */
 export async function createProject(name, sceneData = []) {
-  const { data, error } = await getClient()
+  const client = getClient();
+  const user = await getAuthenticatedUser();
+  const { data, error } = await client
     .from(TABLES.projects)
-    .insert({ name, scene_data: sceneData })
+    .insert({ name, scene_data: sceneData, user_id: user.id })
     .select()
     .single();
 
@@ -160,9 +255,12 @@ export async function markAsTemplate(projectId, isTemplate) {
  * @returns {Promise<Array>}
  */
 export async function getTemplates() {
-  const { data, error } = await getClient()
+  const client = getClient();
+  const user = await getAuthenticatedUser();
+  const { data, error } = await client
     .from(TABLES.projects)
     .select('*')
+    .eq('user_id', user.id)
     .eq('is_template', true)
     .order('created_at', { ascending: false });
 
@@ -187,22 +285,21 @@ export async function createProjectFromTemplate(templateId, newProjectName) {
     throw new Error('El nombre del nuevo proyecto es obligatorio.');
   }
 
+  const user = await getAuthenticatedUser();
   const template = await getProject(templateId);
+  const hasAssets = Boolean(template.has_assets)
+    || containsStoredAsset(template.scene_data)
+    || containsStoredAsset(template.brand_logo_url);
 
-  const { data, error } = await getClient()
-    .from(TABLES.projects)
-    .insert({
-      name,
-      scene_data: template.scene_data ?? [],
-      brand_name: template.brand_name ?? null,
-      brand_logo_url: template.brand_logo_url ?? null,
-      is_template: false
-    })
-    .select()
-    .single();
-
-  if (error) throw error;
-  return data;
+  return insertProjectRow(getClient(), {
+    name,
+    scene_data: template.scene_data ?? [],
+    brand_name: template.brand_name ?? null,
+    brand_logo_url: template.brand_logo_url ?? null,
+    is_template: false,
+    has_assets: hasAssets,
+    user_id: user.id
+  });
 }
 
 /**
@@ -211,17 +308,44 @@ export async function createProjectFromTemplate(templateId, newProjectName) {
  * @param {Array} sceneData
  */
 export async function saveProjectScene(id, sceneData) {
-  // Sin .select(): el UPDATE no necesita devolver columnas y así evitamos
-  // errores de caché de esquema (PGRST204) por columnas no reconocidas.
-  const { error } = await getClient()
+  const client = getClient();
+
+  // Normalizar scene_data a JSON puro: elimina undefined, funciones y
+  // cualquier valor no serializable, y evita errores 400 por estructuras
+  // cíclicas o tipos inválidos en la columna JSONB. Supabase-js serializa el
+  // objeto automáticamente en el cuerpo de la petición, por lo que para JSONB
+  // debe enviarse como objeto/array (no como string entrecomillado).
+  let updatedSceneData = [];
+  try {
+    const raw = Array.isArray(sceneData) ? sceneData : [];
+    updatedSceneData = JSON.parse(JSON.stringify(raw));
+  } catch (serializationError) {
+    console.error('Detalle del error de Supabase:', serializationError);
+    throw new Error('No se pudo serializar la escena para guardarla.');
+  }
+
+  // Actualización limpia: solo scene_data y updated_at. No se envía
+  // has_assets ni ningún otro campo que pueda no existir en la tabla.
+  const payload = {
+    scene_data: updatedSceneData,
+    updated_at: new Date().toISOString()
+  };
+
+  console.log('Payload a guardar:', payload);
+  console.log('Ejecutando update en Supabase con:', payload);
+
+  // Sin .select(): el UPDATE no necesita devolver columnas.
+  const { error } = await client
     .from(TABLES.projects)
-    .update({
-      scene_data: sceneData,
-      updated_at: new Date().toISOString()
-    })
+    .update(payload)
     .eq('id', id);
 
-  if (error) throw error;
+  if (error) {
+    console.error('Detalle del error de Supabase:', error);
+    console.error('❌ Error al guardar:', error);
+    throw error;
+  }
+  console.log('✅ Guardado exitoso');
 }
 
 /**
@@ -233,32 +357,80 @@ export async function saveProjectScene(id, sceneData) {
 export async function saveProjectBranding(id, { brandName = '', brandLogoUrl = '' } = {}) {
   const name = typeof brandName === 'string' ? brandName.trim() : '';
   const logoUrl = typeof brandLogoUrl === 'string' ? brandLogoUrl.trim() : '';
+  const client = getClient();
+
+  const payload = {
+    brand_name: name || null,
+    brand_logo_url: logoUrl || null,
+    updated_at: new Date().toISOString()
+  };
 
   // Sin .select(): UPDATE directo por las mismas razones que saveProjectScene.
-  const { error } = await getClient()
+  const { error } = await client
     .from(TABLES.projects)
-    .update({
-      brand_name: name || null,
-      brand_logo_url: logoUrl || null,
-      updated_at: new Date().toISOString()
-    })
+    .update(payload)
     .eq('id', id);
 
-  if (error) throw error;
+  if (error) {
+    console.error('Detalle del error de Supabase:', error);
+    throw error;
+  }
 }
 
 /**
- * Lista todos los proyectos, del más reciente al más antiguo.
+ * Lista los proyectos del usuario autenticado, del más reciente al más
+ * antiguo. Obtiene primero el usuario de Supabase Auth para no consultar
+ * nunca con un user nulo y filtra estrictamente por `user_id`.
+ *
  * @returns {Promise<Array>}
  */
 export async function listProjects() {
-  const { data, error } = await getClient()
+  const client = getClient();
+  const user = await getAuthenticatedUser();
+  const { data, error } = await client
     .from(TABLES.projects)
     .select('*')
+    .eq('user_id', user.id)
     .order('created_at', { ascending: false });
+
+  console.log('Proyectos encontrados:', data, 'Error:', error);
 
   if (error) throw error;
   return data ?? [];
+}
+
+/**
+ * Lista todas las entradas (archivos y carpetas) de una carpeta de Storage,
+ * paginando hasta agotar los resultados.
+ *
+ * @param {object} client Cliente de Supabase
+ * @param {string} bucket Nombre del bucket
+ * @param {string} folder Ruta de la carpeta ('' para la raíz)
+ * @returns {Promise<Array>}
+ */
+async function listStorageFolderEntries(client, bucket, folder) {
+  const entries = [];
+  let offset = 0;
+
+  while (true) {
+    const { data, error } = await client.storage
+      .from(bucket)
+      .list(folder, {
+        limit: STORAGE_LIST_PAGE_SIZE,
+        offset,
+        sortBy: { column: 'name', order: 'asc' }
+      });
+
+    if (error) throw error;
+
+    const page = Array.isArray(data) ? data : [];
+    entries.push(...page);
+
+    if (page.length < STORAGE_LIST_PAGE_SIZE) break;
+    offset += page.length;
+  }
+
+  return entries;
 }
 
 /**
@@ -266,35 +438,33 @@ export async function listProjects() {
  * (metadata.size) de sus archivos. Las carpetas de Supabase Storage llegan
  * con `id: null`; los archivos siempre tienen id y metadata.
  *
+ * Las carpetas de un mismo nivel se listan en paralelo (Promise.all) para
+ * evitar una cadena de latencia secuencial por cada proyecto/carpeta.
+ *
  * @param {object} client Cliente de Supabase
  * @param {string} bucket Nombre del bucket
  * @returns {Promise<number>} Bytes usados en el bucket
  */
 async function getBucketUsage(client, bucket) {
-  const pendingFolders = [''];
+  let pendingFolders = [''];
   const visitedFolders = new Set();
   let totalBytes = 0;
 
   while (pendingFolders.length > 0) {
-    const folder = pendingFolders.shift();
-    if (visitedFolders.has(folder)) continue;
-    visitedFolders.add(folder);
+    const batch = pendingFolders.filter((folder) => !visitedFolders.has(folder));
+    batch.forEach((folder) => visitedFolders.add(folder));
+    pendingFolders = [];
 
-    let offset = 0;
+    if (!batch.length) break;
 
-    while (true) {
-      const { data, error } = await client.storage
-        .from(bucket)
-        .list(folder, {
-          limit: STORAGE_LIST_PAGE_SIZE,
-          offset,
-          sortBy: { column: 'name', order: 'asc' }
-        });
+    const folderEntries = await Promise.all(
+      batch.map(async (folder) => ({
+        folder,
+        entries: await listStorageFolderEntries(client, bucket, folder)
+      }))
+    );
 
-      if (error) throw error;
-
-      const entries = Array.isArray(data) ? data : [];
-
+    folderEntries.forEach(({ folder, entries }) => {
       entries.forEach((entry) => {
         if (!entry || !entry.name) return;
 
@@ -303,7 +473,7 @@ async function getBucketUsage(client, bucket) {
 
         const childPath = folder ? `${folder}/${entry.name}` : entry.name;
 
-        // Las carpetas no tienen id ni metadata: se listan más adelante.
+        // Las carpetas no tienen id ni metadata: se listan en el siguiente nivel.
         if (entry.id == null) {
           pendingFolders.push(childPath);
           return;
@@ -312,10 +482,7 @@ async function getBucketUsage(client, bucket) {
         const size = Number(entry.metadata && entry.metadata.size);
         if (Number.isFinite(size) && size > 0) totalBytes += size;
       });
-
-      if (entries.length < STORAGE_LIST_PAGE_SIZE) break;
-      offset += entries.length;
-    }
+    });
   }
 
   return totalBytes;
@@ -353,9 +520,12 @@ export async function getStorageUsage() {
  * @returns {Promise<number>}
  */
 export async function getProjectCount() {
-  const { count, error } = await getClient()
+  const client = getClient();
+  const user = await getAuthenticatedUser();
+  const { count, error } = await client
     .from(TABLES.projects)
-    .select('*', { count: 'exact', head: true });
+    .select('*', { count: 'exact', head: true })
+    .eq('user_id', user.id);
 
   if (error) throw error;
   return Math.max(0, Number(count) || 0);
@@ -1164,22 +1334,20 @@ export async function importProjectFromZip(file, options = {}) {
 
   let createdProject;
   try {
-    const { data, error } = await client
-      .from(TABLES.projects)
-      .insert({
-        id: newProjectId,
-        name: projectName,
-        scene_data: remappedSceneData,
-        brand_name: parsed.brand_name ?? null,
-        brand_logo_url: brandLogoUrl,
-        target_src: newTargetSrc,
-        is_template: false
-      })
-      .select()
-      .single();
-
-    if (error) throw error;
-    createdProject = data;
+    const user = await getAuthenticatedUser();
+    createdProject = await insertProjectRow(client, {
+      id: newProjectId,
+      name: projectName,
+      scene_data: remappedSceneData,
+      brand_name: parsed.brand_name ?? null,
+      brand_logo_url: brandLogoUrl,
+      target_src: newTargetSrc,
+      is_template: false,
+      has_assets: uploadedAssetPaths.length > 0
+        || containsStoredAsset(remappedSceneData)
+        || containsStoredAsset(brandLogoUrl),
+      user_id: user.id
+    });
   } catch (error) {
     console.error('[importProjectFromZip] Error creando el proyecto en Supabase:', error);
     await removeUploadedFilesBestEffort(client, ASSET_BUCKET, uploadedAssetPaths);
@@ -1484,8 +1652,9 @@ export async function uploadAssetFile(file, projectId) {
     throw new Error('El archivo debe ser una imagen, un video, una animación Lottie (.json) o un modelo 3D (.glb/.gltf).');
   }
 
+  let publicUrl;
   try {
-    return await uploadToStorage(ASSET_BUCKET, file, projectId);
+    publicUrl = await uploadToStorage(ASSET_BUCKET, file, projectId);
   } catch (error) {
     // Si el bucket dedicado aún no existe, usar el de targets para que la
     // app siga funcionando. Ejecuta supabase/add_asset_bucket.sql para crearlo.
@@ -1496,8 +1665,12 @@ export async function uploadAssetFile(file, projectId) {
       'Ejecuta supabase/add_asset_bucket.sql en Supabase para usar el bucket dedicado.'
     );
 
-    return uploadToStorage(TARGET_BUCKET, file, projectId);
+    publicUrl = await uploadToStorage(TARGET_BUCKET, file, projectId);
   }
+
+  // El proyecto ya tiene al menos un asset subido.
+  await markProjectHasAssets(projectId, true);
+  return publicUrl;
 }
 
 /**

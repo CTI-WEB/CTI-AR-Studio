@@ -107,6 +107,58 @@ const TEXT_BLUR_SHADER_BLOCK = `vec3 sampleColor = vec3(0.0);
     sampleColor = texture(map, vUV).rgb;
   }`;
 
+// Materiales de textura (imágenes PNG/WebP): se reemplaza el muestreo del mapa
+// por una media 5x5 cuando `ctiBlur > 0` para que el efecto Blur/Enfocar
+// también funcione sobre `a-plane`/`a-image`. Con ctiBlur = 0 el shader vuelve
+// a muestrear un único texel, idéntico al material original.
+const TEXTURE_BLUR_MAP_FRAGMENT = `#ifdef USE_MAP
+  vec4 sampledDiffuseColor = vec4(0.0);
+  if (ctiBlur > 0.0001) {
+    float ctiStep = ctiBlur * 0.0016;
+    for (int ctiY = -2; ctiY <= 2; ctiY++) {
+      for (int ctiX = -2; ctiX <= 2; ctiX++) {
+        vec2 ctiOffset = vec2(float(ctiX), float(ctiY)) * ctiStep;
+        sampledDiffuseColor += texture2D(map, vMapUv + ctiOffset);
+      }
+    }
+    sampledDiffuseColor /= 25.0;
+  } else {
+    sampledDiffuseColor = texture2D(map, vMapUv);
+  }
+  #ifdef DECODE_VIDEO_TEXTURE
+    sampledDiffuseColor = vec4( mix( pow( sampledDiffuseColor.rgb * 0.9478672986 + vec3( 0.0521327014 ), vec3( 2.4 ) ), sampledDiffuseColor.rgb * 0.0773993808, vec3( lessThanEqual( sampledDiffuseColor.rgb, vec3( 0.04045 ) ) ) ), sampledDiffuseColor.w );
+  #endif
+  diffuseColor *= sampledDiffuseColor;
+#endif`;
+
+const patchTextureMaterialForBlur = (material) => {
+  if (!material || material.isShaderMaterial || !material.map) return false;
+  material.userData = material.userData || {};
+  if (material.userData.ctiBlurPatched) {
+    return Boolean(material.userData.ctiBlurUniform);
+  }
+
+  const uniform = { value: 0 };
+  const previousOnBeforeCompile = material.onBeforeCompile;
+  material.userData.ctiBlurPatched = true;
+  material.userData.ctiBlurUniform = uniform;
+
+  material.onBeforeCompile = (shader, renderer) => {
+    if (typeof previousOnBeforeCompile === 'function') {
+      previousOnBeforeCompile.call(material, shader, renderer);
+    }
+    shader.uniforms.ctiBlur = uniform;
+    if (typeof shader.fragmentShader === 'string') {
+      shader.fragmentShader = shader.fragmentShader
+        .replace('void main() {', 'uniform float ctiBlur;\nvoid main() {')
+        .replace('#include <map_fragment>', TEXTURE_BLUR_MAP_FRAGMENT);
+    }
+  };
+  material.customProgramCacheKey = () => 'cti-blur-texture';
+  material.needsUpdate = true;
+  return true;
+};
+
 const patchTextMaterialForBlur = (material) => {
   if (!material || !material.isShaderMaterial || !material.uniforms) return false;
   if (material.userData && material.userData.ctiBlurPatched) return true;
@@ -235,9 +287,17 @@ const cssAnimComponentDefinition = {
   applyBlur(blurPx) {
     const blur = Number.isFinite(blurPx) && blurPx > 0 ? blurPx : 0;
 
+    const getBlurUniform = (material) => {
+      if (!material) return null;
+      if (material.userData && material.userData.ctiBlurUniform) {
+        return material.userData.ctiBlurUniform;
+      }
+      return material.uniforms && material.uniforms.ctiBlur;
+    };
+
     // Al terminar/retirar el efecto, devolver a 0 los materiales ya parcheados.
     this.touchedBlur.forEach((material) => {
-      const uniform = material && material.uniforms && material.uniforms.ctiBlur;
+      const uniform = getBlurUniform(material);
       if (uniform && Math.abs(uniform.value - blur) > 1e-3) uniform.value = blur;
     });
     if (blur <= 0) return;
@@ -245,13 +305,22 @@ const cssAnimComponentDefinition = {
     const rootObj = this.el.object3D;
     if (!rootObj) return;
 
+    // El blur de texturas (imágenes) solo se aplica a elementos de imagen para
+    // no encarecer el shader de videos/Lottie/modelos.
+    const rootEl = this.el.closest && this.el.closest('.cti-element-root');
+    const isImageElement = Boolean(rootEl && rootEl.dataset && rootEl.dataset.elementType === 'image');
+
     rootObj.traverse((obj) => {
       if (!obj.isMesh || !obj.material) return;
       const materials = Array.isArray(obj.material) ? obj.material : [obj.material];
       materials.forEach((material) => {
-        if (!patchTextMaterialForBlur(material)) return;
+        const patchedText = patchTextMaterialForBlur(material);
+        const patchedTexture = patchedText
+          ? false
+          : (isImageElement ? patchTextureMaterialForBlur(material) : false);
+        if (!patchedText && !patchedTexture) return;
         this.touchedBlur.add(material);
-        const uniform = material.uniforms && material.uniforms.ctiBlur;
+        const uniform = getBlurUniform(material);
         if (uniform && Math.abs(uniform.value - blur) > 1e-3) uniform.value = blur;
       });
     });
@@ -281,7 +350,8 @@ const cssAnimComponentDefinition = {
 
     this.touchedBlur.forEach((material) => {
       try {
-        const uniform = material && material.uniforms && material.uniforms.ctiBlur;
+        const uniform = (material && material.userData && material.userData.ctiBlurUniform)
+          || (material && material.uniforms && material.uniforms.ctiBlur);
         if (uniform) uniform.value = 0;
       } catch (error) {
         // Material ya liberado
@@ -346,6 +416,9 @@ export function ensureModelAnimationComponent() {
  * @param {HTMLElement} visual Entidad visual (geometría, texto, media o Lottie)
  */
 export function createAnimationRig(root, visual) {
+  // Asegurar que los componentes estén registrados aunque A-Frame se haya
+  // cargado de forma diferida después de importar este módulo (Player).
+  ensureAnimationComponents();
   const nativeLayer = document.createElement('a-entity');
   nativeLayer.classList.add('cti-anim-native');
 
@@ -401,6 +474,98 @@ export function applyNativeAnimation(layer, animation, enabled) {
   layer.setAttribute('animation', attribute);
 }
 
+// Animaciones nativas A-Frame equivalentes a cada efecto CSS. Se aplican
+// sobre la entidad visual (que sí tiene material/geometría) para que el efecto
+// se renderice en WebGL; la clase CSS se conserva como marcador y para blur.
+const CSS_NATIVE_ANIMATIONS = {
+  'anim-pulse': 'property: scale; from: 1 1 1; to: 1.1 1.1 1.1; dir: alternate; dur: 1000; easing: easeInOutQuad; loop: true; autoplay: true',
+  'anim-blink': 'property: material.opacity; from: 1; to: 0.3; dir: alternate; dur: 500; easing: linear; loop: true; autoplay: true',
+  'anim-fade-in': 'property: material.opacity; from: 0; to: 1; dur: 900; easing: easeOutQuad; loop: false; autoplay: true',
+  'anim-slide-up': 'property: position; from: 0 -0.2 0; to: 0 0 0; dur: 800; easing: easeOutQuad; loop: false; autoplay: true'
+};
+
+/**
+ * Indica si el efecto CSS tiene una animación nativa A-Frame equivalente.
+ */
+export function hasNativeCssEffect(effect) {
+  const normalized = normalizeCssEffect(effect);
+  return Boolean(normalized && CSS_NATIVE_ANIMATIONS[normalized]);
+}
+
+/**
+ * Aplica el efecto CSS como animación nativa A-Frame sobre la entidad visual.
+ * Si el efecto no tiene equivalente nativo (p. ej. blur), no toca `animation`.
+ *
+ * @param {HTMLElement} target Entidad visual A-Frame
+ * @param {string} effect Clase de efecto ('anim-pulse', ...)
+ * @param {boolean} enabled
+ */
+export function applyCssEffectNativeAnimation(target, effect, enabled = true) {
+  if (!target) return;
+
+  const normalized = enabled ? normalizeCssEffect(effect) : '';
+  const baseAttribute = CSS_NATIVE_ANIMATIONS[normalized] || '';
+  const isOpacityEffect = normalized === 'anim-blink' || normalized === 'anim-fade-in';
+  // <a-text> usa un shader MSDF/SDF que no responde a `material.opacity`;
+  // su opacidad se controla con el atributo directo `opacity`.
+  const isTextEntity = target.tagName === 'A-TEXT';
+  const finalAttribute = (isOpacityEffect && isTextEntity)
+    ? baseAttribute.replace('property: material.opacity', 'property: opacity')
+    : baseAttribute;
+
+  if (target.__ctiCssNativeSig === finalAttribute) {
+    // Sin animación nativa asociada: nada que rehacer. Con animación: solo
+    // salir si el atributo `animation` sigue siendo exactamente el nuestro
+    // (pudo ser pisado por la animación nativa propia o por A-Frame al
+    // inicializar la entidad; en ese caso hay que reaplicarlo).
+    if (!finalAttribute) return;
+    const currentAttribute = typeof target.getAttribute === 'function'
+      ? target.getAttribute('animation')
+      : null;
+    if (currentAttribute === finalAttribute) return;
+  }
+  target.__ctiCssNativeSig = finalAttribute;
+
+  if (!finalAttribute) {
+    // Solo retirar si esta animación fue puesta por un efecto CSS; así no se
+    // pisa la animación nativa propia del elemento (el.animation).
+    if (typeof target.removeAttribute === 'function') {
+      target.removeAttribute('animation');
+    }
+    target.__ctiAnimSig = undefined;
+    return;
+  }
+
+  // FIX CRÍTICO: Asegurar transparencia y propiedad correcta según el tipo
+  // de entidad para las animaciones de opacidad.
+  if (isOpacityEffect) {
+    if (isTextEntity) {
+      // Textos: usar `opacity` directo y asegurar el atributo base.
+      const currentOpacity = target.getAttribute('opacity');
+      if (currentOpacity === null || currentOpacity === undefined) {
+        target.setAttribute('opacity', 1);
+      }
+    } else {
+      // Imágenes/videos/planos: material transparente (sin transparent: true,
+      // Three.js no aplica el canal alfa). Se fusiona con el material actual
+      // para no borrar color, textura u otras propiedades.
+      const currentMaterial = typeof target.getAttribute === 'function'
+        ? target.getAttribute('material')
+        : null;
+      const alreadyTransparent = currentMaterial
+        && typeof currentMaterial === 'object'
+        && currentMaterial.transparent === true;
+      if (!alreadyTransparent) {
+        target.setAttribute('material', { transparent: true });
+      }
+    }
+  }
+
+  target.setAttribute('animation', finalAttribute);
+  // Fuerza a applyNativeAnimation a reescribir si luego se quita el efecto.
+  target.__ctiAnimSig = undefined;
+}
+
 /**
  * Aplica el efecto CSS al elemento raíz (clase .anim-*) y activa/desactiva
  * el puente `cti-css-anim` que lo traslada a la escena WebGL.
@@ -409,22 +574,52 @@ export function applyNativeAnimation(layer, animation, enabled) {
  * @param {HTMLElement} cssLayer Capa CSS (hija de la capa nativa)
  * @param {string} effect Clase de efecto ('anim-pulse', ...)
  * @param {boolean} enabled Si las animaciones están activas (Preview/Player)
+ * @param {HTMLElement|null} visual Entidad visual (a-plane/a-image/a-text/...).
+ *   Recibe también la clase de animación para que imágenes PNG y textos usen
+ *   exactamente la misma lógica.
  */
-export function applyCssEffect(root, cssLayer, effect, enabled) {
+export function applyCssEffect(root, cssLayer, effect, enabled, visual = null) {
   if (!root) return;
 
   const target = enabled ? normalizeCssEffect(effect) : '';
 
-  if (root.__ctiCssEffect !== target) {
-    CSS_EFFECT_CLASSES.forEach((className) => {
-      if (className !== target) root.classList.remove(className);
-    });
-    if (target) root.classList.add(target);
-    root.__ctiCssEffect = target;
-  }
+  const syncEffectClasses = (node, cacheKey) => {
+    if (!node) return;
+    if (node[cacheKey] === target) return;
+
+    // Mantener SIEMPRE las clases existentes (clickable, editable,
+    // cti-element-root, cti-visual, etc.) y reemplazar solo las anim-*.
+    if (node.classList && typeof node.classList.add === 'function') {
+      CSS_EFFECT_CLASSES.forEach((className) => node.classList.remove(className));
+      if (target) node.classList.add(target);
+    } else {
+      const currentClasses = typeof node.className === 'string'
+        ? node.className
+        : (typeof node.getAttribute === 'function' ? node.getAttribute('class') : '') || '';
+      const baseClasses = String(currentClasses)
+        .split(/\s+/)
+        .filter((className) => className && !className.startsWith('anim-'));
+      if (target) baseClasses.push(target);
+      const finalClass = baseClasses.join(' ').trim();
+      if (typeof node.setAttribute === 'function') {
+        if (finalClass) node.setAttribute('class', finalClass);
+        else node.removeAttribute('class');
+      }
+    }
+    node[cacheKey] = target;
+  };
+
+  syncEffectClasses(root, '__ctiCssEffect');
+  // La entidad visual (p. ej. a-plane de una imagen o a-text) lleva la misma
+  // clase .anim-* que la raíz. El puente cti-css-anim sigue leyendo el estilo
+  // calculado de la raíz, por lo que no se duplica la animación.
+  syncEffectClasses(visual, '__ctiCssEffect');
 
   if (!cssLayer) return;
-  const active = Boolean(target);
+  // Los efectos con animación nativa A-Frame se renderizan en WebGL mediante
+  // `animation`; no se activa el puente CSS para no duplicar el movimiento.
+  // Blur (y cualquier efecto sin equivalente nativo) sigue usando el puente.
+  const active = Boolean(target) && !hasNativeCssEffect(target);
   if (cssLayer.__ctiCssActive !== active) {
     cssLayer.setAttribute(CSS_ANIM_COMPONENT, active ? 'true' : 'false');
     cssLayer.__ctiCssActive = active;

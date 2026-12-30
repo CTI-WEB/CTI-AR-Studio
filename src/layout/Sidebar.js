@@ -11,7 +11,10 @@ export function Sidebar() {
     }
   });
   const header = createElement('div', { classNames: ['sidebar__header'] });
-  header.appendChild(createElement('div', { classNames: ['sidebar__logo'], content: 'AR' }));
+  header.appendChild(createElement('img', {
+    classNames: ['sidebar__logo'],
+    attributes: { src: '/logo.png', alt: 'CTI AR Studio' }
+  }));
   header.appendChild(createElement('span', { classNames: ['sidebar__title'], content: 'CTI AR Studio' }));
   sidebar.appendChild(header);
   const nav = createElement('nav', { classNames: ['sidebar__nav'] });
