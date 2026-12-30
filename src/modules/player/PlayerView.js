@@ -36,9 +36,10 @@ const TAG_BY_TYPE = {
 };
 
 // Densidad máxima de píxeles del canvas WebGL del Player. A-Frame usa
-// window.devicePixelRatio (3 en la mayoría de móviles): bajar a 1.5 reduce
-// ~4× los píxeles a sombrear en móvil y a 2 en escritorio, manteniendo nitidez.
-const MOBILE_MAX_PIXEL_RATIO = 1.5;
+// window.devicePixelRatio (3 en la mayoría de móviles): en móvil de gama
+// media se limita a 1.0 (la mitad de píxeles que 1.5) para aliviar la GPU;
+// en escritorio se mantiene 2 para conservar nitidez.
+const MOBILE_MAX_PIXEL_RATIO = 1.0;
 const DESKTOP_MAX_PIXEL_RATIO = 2;
 
 const getPlayerPixelRatio = () => {
@@ -123,6 +124,7 @@ export function PlayerView() {
   let restoreCameraConstraints = () => {};
   let removePixelRatioCap = () => {};
   let removeMobileFpsLimit = () => {};
+  let removeFpsCounter = () => {};
 
   /**
    * Libera cámara, stream, render y contenedor al salir del Player.
@@ -152,6 +154,10 @@ export function PlayerView() {
     // Detener el bucle limitado a 30 fps en móvil antes de destruir el renderer.
     removeMobileFpsLimit();
     removeMobileFpsLimit = () => {};
+
+    // Quitar el contador de FPS de desarrollo si estaba activo.
+    removeFpsCounter();
+    removeFpsCounter = () => {};
 
     const sceneToTearDown = sceneEl;
     sceneEl = null;
@@ -292,11 +298,19 @@ export function PlayerView() {
     restoreCameraConstraints();
     restoreCameraConstraints = limitMobileCameraResolution();
 
+    // Configuración del renderer: en móvil se desactiva el antialiasing
+    // (MSAA), se ordenan objetos y se desactivan luces físicas para aliviar
+    // la GPU. El límite de 30 fps se aplica envolviendo el bucle de render
+    // (renderer.setAnimationLoop) más abajo, ya que A-Frame no expone maxFps.
+    const rendererAttribute = mobileDevice
+      ? 'antialias: false; alpha: true; colorManagement: true; sortObjects: true; physicallyCorrectLights: false; powerPreference: high-performance;'
+      : 'antialias: false; alpha: true; colorManagement: true; powerPreference: high-performance;';
+
     container.insertAdjacentHTML('afterbegin', `
       <a-scene
         embedded
         mindar-image="${buildMindarImageAttribute({ targetSrc, autoStart: true })}"
-        renderer="antialias: false; alpha: true; colorManagement: true; powerPreference: high-performance;"
+        renderer="${rendererAttribute}"
         shadow="enabled: false; autoUpdate: false"
         vr-mode-ui="enabled: false"
         device-orientation-permission-ui="enabled: false">
@@ -308,6 +322,62 @@ export function PlayerView() {
 
     const scene = container.querySelector('a-scene');
     sceneEl = scene;
+
+    // Móvil: desactivar sombras también en cualquier luz de la escena y
+    // cualquier sombra residual del renderer.
+    if (mobileDevice) {
+      scene.setAttribute('shadow', 'enabled: false; autoUpdate: false');
+      const disableLightShadows = () => {
+        scene.querySelectorAll('[light]').forEach((light) => {
+          if (light && typeof light.setAttribute === 'function') {
+            light.setAttribute('light', { shadow: false });
+          }
+        });
+      };
+      disableLightShadows();
+      scene.addEventListener('loaded', disableLightShadows, { once: true });
+    }
+
+    // Indicador de FPS solo en modo desarrollo.
+    if (import.meta.env && import.meta.env.DEV) {
+      const fpsEl = createElement('div', {
+        classNames: ['player-fps'],
+        attributes: { 'aria-hidden': 'true' }
+      });
+      Object.assign(fpsEl.style, {
+        position: 'fixed',
+        top: '8px',
+        right: '8px',
+        zIndex: '9999',
+        padding: '4px 8px',
+        font: '12px/1.2 monospace',
+        color: '#0f0',
+        background: 'rgba(0, 0, 0, 0.6)',
+        borderRadius: '4px',
+        pointerEvents: 'none'
+      });
+      container.appendChild(fpsEl);
+      let fpsFrames = 0;
+      let fpsLast = performance.now();
+      let fpsRaf = 0;
+      const updateFps = (now) => {
+        if (disposed) return;
+        fpsFrames += 1;
+        const elapsed = now - fpsLast;
+        if (elapsed >= 500) {
+          fpsEl.textContent = `${Math.round((fpsFrames * 1000) / elapsed)} FPS`;
+          fpsFrames = 0;
+          fpsLast = now;
+        }
+        fpsRaf = requestAnimationFrame(updateFps);
+      };
+      fpsRaf = requestAnimationFrame(updateFps);
+      removeFpsCounter = () => {
+        if (fpsRaf) cancelAnimationFrame(fpsRaf);
+        fpsRaf = 0;
+        if (fpsEl.parentNode) fpsEl.parentNode.removeChild(fpsEl);
+      };
+    }
 
     // Límite de devicePixelRatio del canvas WebGL del Player (el vídeo de
     // cámara y el CSS no se ven afectados; solo la resolución interna del
@@ -810,6 +880,13 @@ export function PlayerView() {
 
       const visual = document.createElement(TAG_BY_TYPE[el.type] || 'a-entity');
       visual.classList.add('cti-visual');
+
+      // Geometría mínima para planos/imágenes/videos: un solo segmento por eje
+      // (menos vértices y menos trabajo de GPU en móviles de gama media).
+      if (el.type === 'image' || el.type === 'video') {
+        visual.setAttribute('geometry', 'primitive: plane; segmentsWidth: 1; segmentsHeight: 1');
+      }
+
       const parts = createAnimationRig(entity, visual);
 
       // Móvil: desactivar sombras dinámicas en todas las capas del elemento.

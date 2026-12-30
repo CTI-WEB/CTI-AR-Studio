@@ -28,12 +28,12 @@ export const MINDAR_TRACKING = {
 /**
  * Resolución de entrada objetivo para el vídeo de cámara en móviles.
  * MindAR procesa el frame completo a `video.videoWidth × video.videoHeight`
- * (entrada del worker de IA y textura), así que 640×480 reduce bastante el
- * trabajo de detección frente a 720p/1080p.
+ * (entrada del worker de IA y textura). En móvil se limita a un máximo de
+ * 1280×720 (720p) para equilibrar nitidez del tracking y carga de CPU/GPU.
  */
 export const MOBILE_VIDEO_CONSTRAINTS = {
-  width: { ideal: 640 },
-  height: { ideal: 480 }
+  width: { ideal: 1280, max: 1280 },
+  height: { ideal: 720, max: 720 }
 };
 
 /**
@@ -87,8 +87,16 @@ export function limitMobileCameraResolution() {
       ...constraints,
       video: {
         ...video,
-        width: { ...width, ideal: MOBILE_VIDEO_CONSTRAINTS.width.ideal },
-        height: { ...height, ideal: MOBILE_VIDEO_CONSTRAINTS.height.ideal }
+        width: {
+          ...width,
+          ideal: MOBILE_VIDEO_CONSTRAINTS.width.ideal,
+          max: MOBILE_VIDEO_CONSTRAINTS.width.max
+        },
+        height: {
+          ...height,
+          ideal: MOBILE_VIDEO_CONSTRAINTS.height.ideal,
+          max: MOBILE_VIDEO_CONSTRAINTS.height.max
+        }
       }
     });
   };
